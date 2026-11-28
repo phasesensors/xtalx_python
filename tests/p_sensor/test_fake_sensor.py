@@ -3,7 +3,8 @@
 import unittest
 from unittest import mock
 
-from xtalx.p_sensor import StaticFakeSensor, make_fake_polynomials
+from xtalx.p_sensor import (FakeSensor, StaticFakeSensor,
+                            make_fake_polynomials)
 from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
 from xtalx.tools.math import PolynomialFit1D, PolynomialFit2D
 
@@ -89,6 +90,20 @@ class TestMakeFakePolynomials(unittest.TestCase):
 # no solution below 0 C, for testing compute_freqs() failures.
 QUADRATIC_T_POLY = PolynomialFit1D.from_domain_coefs((261000, 263000),
                                                      [0, 0, 1])
+
+
+class ConditionsSensor(FakeSensor):
+    '''
+    Minimal FakeSensor subclass: reads whatever conditions are set in its
+    temp_c and pressure_psi fields.
+    '''
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.temp_c       = AMBIENT_C
+        self.pressure_psi = AMBIENT_PSI
+
+    def read_measurement(self):
+        return self.get_perturbed_measurement(self.temp_c, self.pressure_psi)
 
 
 class FakeTime:
@@ -222,3 +237,74 @@ class TestStaticFakeSensor(unittest.TestCase):
                         FakeTime([1000, 2000, 1500, 1500, 5000])):
             times = [s.read_measurement().time_ns for _ in range(5)]
         self.assertEqual(times, [1000, 2000, 2001, 2002, 5000])
+
+
+class TestFakeSensor(unittest.TestCase):
+    def setUp(self):
+        self.polys = make_fake_polynomials(10000)
+
+    def assertClose(self, actual, expected):
+        self.assertAlmostEqual(actual, expected,
+                               delta=1e-9 * max(1, abs(expected)))
+
+    def assertConsistent(self, s, m):
+        self.assertEqual(s.p_poly(m.pressure_freq, m.temp_freq),
+                         m.pressure_psi)
+        self.assertEqual(s.t_poly(m.temp_freq), m.temp_c)
+
+    def test_abstract(self):
+        with self.assertRaises(TypeError):
+            FakeSensor('S', *self.polys)  # pylint: disable=E0110
+
+    def test_str_uses_subclass_name(self):
+        self.assertEqual(str(ConditionsSensor('X-1', *self.polys)),
+                         'ConditionsSensor(X-1)')
+
+    def test_no_frequency_state(self):
+        s = ConditionsSensor('S', *self.polys)
+        self.assertFalse(hasattr(s, 'temp_freq_hz'))
+        self.assertFalse(hasattr(s, 'pressure_freq_hz'))
+        self.assertFalse(hasattr(s, 'lock'))
+
+    def test_get_perturbed_measurement(self):
+        s = ConditionsSensor('S', *self.polys)
+        for temp_c, pressure_psi in ((AMBIENT_C, AMBIENT_PSI), (85, 6000),
+                                     (-20, 0)):
+            with self.subTest(temp_c=temp_c, pressure_psi=pressure_psi):
+                m = s.get_perturbed_measurement(temp_c, pressure_psi)
+                self.assertIs(m.sensor, s)
+                self.assertClose(m.temp_c, temp_c)
+                self.assertClose(m.pressure_psi, pressure_psi)
+                self.assertConsistent(s, m)
+
+    def test_get_perturbed_measurement_errors(self):
+        s = ConditionsSensor('S', *self.polys, p_error_offset_psi=0.5,
+                             p_error_slope=1e-4, t_error_offset_c=-0.05,
+                             t_error_slope=2e-3)
+        m = s.get_perturbed_measurement(80, 5000)
+        self.assertClose(m.pressure_psi,
+                         5000 + 0.5 + 1e-4 * (5000 - AMBIENT_PSI))
+        self.assertClose(m.temp_c, 80 - 0.05 + 2e-3 * (80 - AMBIENT_C))
+        self.assertConsistent(s, m)
+
+    def test_get_perturbed_measurement_noise(self):
+        s = ConditionsSensor('S', *self.polys, p_noise_psi=1,
+                             t_noise_c=0.01, seed=1)
+        for _ in range(500):
+            m = s.get_perturbed_measurement(50, 2000)
+            self.assertLessEqual(abs(m.pressure_psi - 2000), 1 + 1e-9)
+            self.assertLessEqual(abs(m.temp_c - 50), 0.01 + 1e-9)
+            self.assertConsistent(s, m)
+
+    def test_get_perturbed_measurement_no_solution(self):
+        s        = ConditionsSensor('S', *self.polys)
+        s.t_poly = QUADRATIC_T_POLY
+        with self.assertRaises(ValueError):
+            s.get_perturbed_measurement(-1, AMBIENT_PSI)
+
+    def test_read_measurement(self):
+        s = ConditionsSensor('S', *self.polys)
+        s.temp_c, s.pressure_psi = 60, 4321
+        m = s.read_measurement()
+        self.assertClose(m.temp_c, 60)
+        self.assertClose(m.pressure_psi, 4321)
