@@ -7,6 +7,8 @@ import time
 import numpy
 from numpy.polynomial import polynomial, polyutils
 
+from xtalx.tools.math import PolynomialFit1D, PolynomialFit2D
+
 
 # Ambient conditions: the default readings, and the point where the
 # simulated measurement error is just its offset.
@@ -72,6 +74,49 @@ def _invert_poly(coefs, value, domain, window=(-1, 1)):
         u -= polynomial.polyval(u, c) / d
 
     return float(polyutils.mapdomain(u, window, domain))
+
+
+def make_fake_polynomials(full_scale_psi=10000, p_sensitivity=3,
+                          t_sensitivity=0.1):
+    '''
+    Returns made-up calibration polynomials (t_poly, p_poly), in the form
+    FakeSensor takes, for a sensor reading 0 to full_scale_psi PSI and -40
+    to 150 degrees C.  They don't describe any real sensor, but they use
+    plausible crystal frequencies and sensitivities:
+
+      - The pressure crystal runs at 52 kHz at 0 PSI and its frequency falls
+        by about 1 Hz per p_sensitivity PSI, so the pressure window is
+        52000 - full_scale_psi / p_sensitivity to 52000 Hz.
+      - The temperature crystal runs at 262 kHz at 22 C and its frequency
+        rises by 1 Hz per t_sensitivity degrees C, so the temperature window
+        spans -40 to 150 C around that.
+
+    At 22 C the ends of the pressure window are exactly 0 PSI and full
+    scale.  The polynomials are meant for tests and for simulated sensors
+    when no real sensor's calibration is at hand.
+    '''
+    fs       = full_scale_psi
+    p_window = (52000 - fs / p_sensitivity, 52000)
+    t_window = (262000 + (-40 - 22) / t_sensitivity,
+                262000 + (150 - 22) / t_sensitivity)
+
+    # With y the temperature frequency mapped onto [-1, 1], the temperature
+    # is linear: T(y) = 55 + 95*y, from -40 C at y = -1 to 150 C at y = 1.
+    t_poly = PolynomialFit1D.from_domain_coefs(t_window, [55, 95])
+
+    # With x the pressure frequency mapped onto [-1, 1]:
+    #     P(x, y) = fs/2*(1 - x) + c*(1 - x**2) + d*(T(y) - 22)/100
+    # which at 22 C is full scale at x = -1 and 0 PSI at x = 1, with a
+    # little curvature (c) and temperature dependence (d per 100 C).  Here
+    # T(y) - 22 = 33 + 95*y.
+    c      = 0.02 * fs
+    d      = 0.0005 * fs
+    coefs  = [fs / 2 + c + d * 0.33, d * 0.95, 0,
+              -fs / 2,               0,        0,
+              -c,                    0,        0]
+    p_poly = PolynomialFit2D.from_domain_coefs(p_window, t_window, coefs)
+
+    return t_poly, p_poly
 
 
 class FakeSensor:
