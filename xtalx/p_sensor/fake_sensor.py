@@ -1,5 +1,6 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
+import abc
 import random
 import threading
 import time
@@ -119,20 +120,19 @@ def make_fake_polynomials(full_scale_psi=10000, p_sensitivity=3,
     return t_poly, p_poly
 
 
-class FakeSensor:
+class FakeSensor(abc.ABC):
     '''
-    Simulated pressure sensor for testing tools without hardware.
+    Abstract base class for simulated pressure sensors, for testing tools
+    without hardware.  Subclasses decide what pressure and temperature the
+    sensor is exposed to by implementing read_measurement(), which passes
+    them to get_perturbed_measurement().
 
     serial_num is the sensor's serial number string.  t_poly and p_poly are
     calibration polynomials in the same form as those used by
     CalPage.poly_psi and CalPage.poly_temp: t_poly(Ft) gives the
     temperature in degrees C and p_poly(Fp, Ft) gives the pressure in PSI,
     where Fp and Ft are the pressure and temperature crystal frequencies in
-    Hz.  The crystal frequencies are taken from the pressure_freq_hz and
-    temp_freq_hz fields, which the constructor computes from pressure_psi
-    and temp_c with compute_freqs().  To simulate a change in pressure or
-    temperature, call set_temp_pressure(), which may be called from another
-    thread while measurements are being read, or set the fields directly.
+    Hz.
 
     To make sensors that measure the same conditions disagree the way real
     ones do, each measurement can include a simulated error that varies
@@ -144,19 +144,18 @@ class FakeSensor:
         temperature error = t_error_offset_c +
                             t_error_slope * (temperature - AMBIENT_C)
 
-    where pressure and temperature are the polynomial values.  For example,
-    p_error_slope=1e-4 gives an error of about 1.5 PSI at 15000 PSI.  All of
-    the error terms default to 0.
+    where pressure and temperature are the conditions the sensor is exposed
+    to.  For example, p_error_slope=1e-4 gives an error of about 1.5 PSI at
+    15000 PSI.  All of the error terms default to 0.
 
     Each measurement can also include noise, drawn uniformly from
     [-p_noise_psi, +p_noise_psi] for pressure and [-t_noise_c, +t_noise_c]
     for temperature and added after the error.  Both default to 0.  seed
     seeds the sensor's own random number generator, for repeatable noise.
     '''
-    def __init__(self, serial_num, t_poly, p_poly, pressure_psi=AMBIENT_PSI,
-                 temp_c=AMBIENT_C, *, p_error_offset_psi=0, p_error_slope=0,
-                 t_error_offset_c=0, t_error_slope=0, p_noise_psi=0,
-                 t_noise_c=0, seed=None):
+    def __init__(self, serial_num, t_poly, p_poly, *, p_error_offset_psi=0,
+                 p_error_slope=0, t_error_offset_c=0, t_error_slope=0,
+                 p_noise_psi=0, t_noise_c=0, seed=None):
         self.serial_num         = serial_num
         self.t_poly             = t_poly
         self.p_poly             = p_poly
@@ -168,30 +167,29 @@ class FakeSensor:
         self.t_noise_c          = t_noise_c
         self.rng                = random.Random(seed)
         self.last_time_ns       = 0
-        self.lock               = threading.Lock()
-        self.temp_freq_hz       = None
-        self.pressure_freq_hz   = None
-
-        self.set_temp_pressure(temp_c, pressure_psi)
 
     def __str__(self):
-        return 'FakeSensor(%s)' % self.serial_num
+        return '%s(%s)' % (type(self).__name__, self.serial_num)
 
+    @abc.abstractmethod
     def read_measurement(self):
         '''
-        Returns a Measurement taken at the current crystal frequencies,
-        including the simulated errors and noise.  The perturbed pressure and
-        temperature are converted back to crystal frequencies with
-        compute_freqs(), and the Measurement's pressure and temperature are
-        then evaluated from those frequencies, so the two match exactly, as
-        they do on a real sensor.  Raises ValueError if compute_freqs() finds
-        no solution.
+        Returns a Measurement of the conditions the sensor is exposed to,
+        normally by passing them to get_perturbed_measurement().
         '''
-        with self.lock:
-            fp = self.pressure_freq_hz
-            ft = self.temp_freq_hz
-        p  = self.p_poly(fp, ft)
-        t  = self.t_poly(ft)
+
+    def get_perturbed_measurement(self, temp_c, pressure_psi):
+        '''
+        Returns a Measurement for a sensor exposed to temp_c and
+        pressure_psi, including the simulated errors and noise.  The
+        perturbed pressure and temperature are converted to crystal
+        frequencies with compute_freqs(), and the Measurement's pressure and
+        temperature are then evaluated from those frequencies, so the two
+        match exactly, as they do on a real sensor.  Raises ValueError if
+        compute_freqs() finds no solution.
+        '''
+        p  = pressure_psi
+        t  = temp_c
         p += self.p_error_offset_psi + self.p_error_slope * (p - AMBIENT_PSI)
         t += self.t_error_offset_c + self.t_error_slope * (t - AMBIENT_C)
         p += self.rng.uniform(-self.p_noise_psi, self.p_noise_psi)
@@ -199,20 +197,6 @@ class FakeSensor:
         ft, fp = self.compute_freqs(t, p)
         return Measurement(self, self.time_ns_increasing(),
                            self.p_poly(fp, ft), self.t_poly(ft), fp, ft)
-
-    def set_temp_pressure(self, temp_c, pressure_psi):
-        '''
-        Sets the crystal frequencies so that the sensor reads temp_c and
-        pressure_psi, before any simulated errors and noise.  Both
-        frequencies change together, so a measurement read from another
-        thread never pairs a new frequency with an old one.  Raises
-        ValueError, leaving the frequencies unchanged, if compute_freqs()
-        finds no solution.
-        '''
-        ft, fp = self.compute_freqs(temp_c, pressure_psi)
-        with self.lock:
-            self.temp_freq_hz     = ft
-            self.pressure_freq_hz = fp
 
     def compute_freqs(self, temp_c, pressure_psi):
         '''
@@ -246,3 +230,51 @@ class FakeSensor:
         '''
         self.last_time_ns = t = max(time.time_ns(), self.last_time_ns + 1)
         return t
+
+
+class StaticFakeSensor(FakeSensor):
+    '''
+    Simulated pressure sensor whose pressure and temperature are set
+    directly.
+
+    The sensor's crystal frequencies are kept in the pressure_freq_hz and
+    temp_freq_hz fields, which the constructor computes from pressure_psi
+    and temp_c with compute_freqs().  To simulate a change in pressure or
+    temperature, call set_temp_pressure(), which may be called from another
+    thread while measurements are being read, or set the fields directly.
+    The other arguments are as for FakeSensor.
+    '''
+    def __init__(self, serial_num, t_poly, p_poly, pressure_psi=AMBIENT_PSI,
+                 temp_c=AMBIENT_C, **kwargs):
+        super().__init__(serial_num, t_poly, p_poly, **kwargs)
+        self.lock             = threading.Lock()
+        self.temp_freq_hz     = None
+        self.pressure_freq_hz = None
+
+        self.set_temp_pressure(temp_c, pressure_psi)
+
+    def read_measurement(self):
+        '''
+        Returns a Measurement taken at the current crystal frequencies,
+        including the simulated errors and noise.  Raises ValueError if
+        compute_freqs() finds no solution for the perturbed values.
+        '''
+        with self.lock:
+            fp = self.pressure_freq_hz
+            ft = self.temp_freq_hz
+        return self.get_perturbed_measurement(self.t_poly(ft),
+                                              self.p_poly(fp, ft))
+
+    def set_temp_pressure(self, temp_c, pressure_psi):
+        '''
+        Sets the crystal frequencies so that the sensor reads temp_c and
+        pressure_psi, before any simulated errors and noise.  Both
+        frequencies change together, so a measurement read from another
+        thread never pairs a new frequency with an old one.  Raises
+        ValueError, leaving the frequencies unchanged, if compute_freqs()
+        finds no solution.
+        '''
+        ft, fp = self.compute_freqs(temp_c, pressure_psi)
+        with self.lock:
+            self.temp_freq_hz     = ft
+            self.pressure_freq_hz = fp

@@ -3,7 +3,7 @@
 import unittest
 from unittest import mock
 
-from xtalx.p_sensor import FakeSensor, make_fake_polynomials
+from xtalx.p_sensor import StaticFakeSensor, make_fake_polynomials
 from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
 from xtalx.tools.math import PolynomialFit1D, PolynomialFit2D
 
@@ -103,7 +103,7 @@ class FakeTime:
         return self.times_ns.pop(0)
 
 
-class TestFakeSensor(unittest.TestCase):
+class TestStaticFakeSensor(unittest.TestCase):
     def setUp(self):
         self.polys = make_fake_polynomials(10000)
 
@@ -121,12 +121,12 @@ class TestFakeSensor(unittest.TestCase):
         self.assertEqual(s.t_poly(m.temp_freq), m.temp_c)
 
     def test_str(self):
-        s = FakeSensor('FAKE-1', *self.polys)
+        s = StaticFakeSensor('FAKE-1', *self.polys)
         self.assertEqual(s.serial_num, 'FAKE-1')
-        self.assertEqual(str(s), 'FakeSensor(FAKE-1)')
+        self.assertEqual(str(s), 'StaticFakeSensor(FAKE-1)')
 
     def test_defaults_read_ambient(self):
-        s = FakeSensor('S', *self.polys)
+        s = StaticFakeSensor('S', *self.polys)
         m = s.read_measurement()
         self.assertIs(m.sensor, s)
         self.assertClose(m.pressure_psi, AMBIENT_PSI)
@@ -136,13 +136,13 @@ class TestFakeSensor(unittest.TestCase):
         self.assertConsistent(s, m)
 
     def test_constructor_conditions(self):
-        s = FakeSensor('S', *self.polys, pressure_psi=5000, temp_c=80)
+        s = StaticFakeSensor('S', *self.polys, pressure_psi=5000, temp_c=80)
         m = s.read_measurement()
         self.assertClose(m.pressure_psi, 5000)
         self.assertClose(m.temp_c, 80)
 
     def test_compute_freqs_round_trip(self):
-        s = FakeSensor('S', *self.polys)
+        s = StaticFakeSensor('S', *self.polys)
         for temp_c in (-40, 0, 22, 85, 150):
             for pressure_psi in (0, 1, 13.5, 5000, 9999, 10000):
                 with self.subTest(temp_c=temp_c, pressure_psi=pressure_psi):
@@ -151,20 +151,20 @@ class TestFakeSensor(unittest.TestCase):
                     self.assertClose(s.p_poly(fp, ft), pressure_psi)
 
     def test_compute_freqs_no_solution(self):
-        s        = FakeSensor('S', *self.polys)
+        s        = StaticFakeSensor('S', *self.polys)
         s.t_poly = QUADRATIC_T_POLY
         with self.assertRaises(ValueError):
             s.compute_freqs(-1, AMBIENT_PSI)
 
     def test_set_temp_pressure(self):
-        s = FakeSensor('S', *self.polys)
+        s = StaticFakeSensor('S', *self.polys)
         s.set_temp_pressure(-10, 7500)
         m = s.read_measurement()
         self.assertClose(m.pressure_psi, 7500)
         self.assertClose(m.temp_c, -10)
 
     def test_set_temp_pressure_failure_keeps_frequencies(self):
-        s        = FakeSensor('S', *self.polys)
+        s        = StaticFakeSensor('S', *self.polys)
         s.t_poly = QUADRATIC_T_POLY
         freqs    = (s.temp_freq_hz, s.pressure_freq_hz)
         with self.assertRaises(ValueError):
@@ -172,9 +172,9 @@ class TestFakeSensor(unittest.TestCase):
         self.assertEqual((s.temp_freq_hz, s.pressure_freq_hz), freqs)
 
     def test_error_terms(self):
-        s = FakeSensor('S', *self.polys, p_error_offset_psi=0.5,
-                       p_error_slope=1e-4, t_error_offset_c=-0.05,
-                       t_error_slope=2e-3)
+        s = StaticFakeSensor('S', *self.polys, p_error_offset_psi=0.5,
+                             p_error_slope=1e-4, t_error_offset_c=-0.05,
+                             t_error_slope=2e-3)
         m = s.read_measurement()
         self.assertClose(m.pressure_psi, AMBIENT_PSI + 0.5)
         self.assertClose(m.temp_c, AMBIENT_C - 0.05)
@@ -188,8 +188,8 @@ class TestFakeSensor(unittest.TestCase):
         self.assertConsistent(s, m)
 
     def test_noise(self):
-        s  = FakeSensor('S', *self.polys, p_noise_psi=1, t_noise_c=0.01,
-                        seed=1)
+        s  = StaticFakeSensor('S', *self.polys, p_noise_psi=1,
+                              t_noise_c=0.01, seed=1)
         ms = [s.read_measurement() for _ in range(2000)]
         dp = [m.pressure_psi - AMBIENT_PSI for m in ms]
         dt = [m.temp_c - AMBIENT_C for m in ms]
@@ -201,8 +201,8 @@ class TestFakeSensor(unittest.TestCase):
             self.assertConsistent(s, m)
 
     def test_noise_after_error(self):
-        s = FakeSensor('S', *self.polys, p_error_offset_psi=10,
-                       p_noise_psi=1, seed=1)
+        s = StaticFakeSensor('S', *self.polys, p_error_offset_psi=10,
+                             p_noise_psi=1, seed=1)
         for _ in range(200):
             m = s.read_measurement()
             self.assertLessEqual(abs(m.pressure_psi - AMBIENT_PSI - 10),
@@ -210,14 +210,14 @@ class TestFakeSensor(unittest.TestCase):
 
     def test_seed(self):
         def readings(seed):
-            s = FakeSensor('S', *self.polys, p_noise_psi=1, seed=seed)
+            s = StaticFakeSensor('S', *self.polys, p_noise_psi=1, seed=seed)
             return [s.read_measurement().pressure_psi for _ in range(5)]
 
         self.assertEqual(readings(7), readings(7))
         self.assertNotEqual(readings(7), readings(8))
 
     def test_time_ns_increasing(self):
-        s = FakeSensor('S', *self.polys)
+        s = StaticFakeSensor('S', *self.polys)
         with mock.patch('xtalx.p_sensor.fake_sensor.time',
                         FakeTime([1000, 2000, 1500, 1500, 5000])):
             times = [s.read_measurement().time_ns for _ in range(5)]
