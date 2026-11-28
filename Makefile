@@ -20,6 +20,7 @@ MODULES := \
 	xtalx/tools/modbus_adapter/*.py \
 	xtalx/tools/p_sensor/*.py \
 	xtalx/tools/serial/*.py \
+	xtalx/tools/simulation/*.py \
 	xtalx/tools/spi_adapter/*.py \
 	xtalx/tools/t_sensor/*.py \
 	xtalx/tools/usb/*.py \
