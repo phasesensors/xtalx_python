@@ -16,6 +16,12 @@ from xtalx.tools.math import PolynomialFit1D, PolynomialFit2D
 AMBIENT_PSI = 13.5
 AMBIENT_C   = 22
 
+# How far a crystal frequency may stray outside its polynomial's calibration
+# window, as a fraction of the window's width, before a simulated sensor
+# reports it as out of range.  The margin allows for readings near the
+# ends of the window.
+WINDOW_MARGIN = 0.1
+
 
 class Measurement:
     '''
@@ -36,6 +42,12 @@ class Measurement:
     The frequencies are the ones that give pressure_psi and temp_c through the
     sensor's polynomials, so they include the simulated errors and noise as
     well.
+
+    Like a real sensor's, a reading can be out of range: then the affected
+    frequency and the values computed from it are None.  An out-of-range
+    temperature makes all four None, since a simulated sensor needs the
+    temperature frequency to find the pressure frequency; an out-of-range
+    pressure makes only pressure_freq and pressure_psi None.
     '''
     def __init__(self, sensor, time_ns, pressure_psi, temp_c, pressure_freq,
                  temp_freq):
@@ -75,6 +87,16 @@ def _invert_poly(coefs, value, domain, window=(-1, 1)):
         u -= polynomial.polyval(u, c) / d
 
     return float(polyutils.mapdomain(u, window, domain))
+
+
+def _in_window(f, window):
+    '''
+    Returns True if frequency f is inside the calibration window, widened on
+    each side by WINDOW_MARGIN of its width.
+    '''
+    lo, hi = window
+    margin = WINDOW_MARGIN * (hi - lo)
+    return lo - margin <= f <= hi + margin
 
 
 def make_fake_polynomials(full_scale_psi=10000, p_sensitivity=3,
@@ -183,10 +205,17 @@ class FakeSensor(abc.ABC):
         Returns a Measurement for a sensor exposed to temp_c and
         pressure_psi, including the simulated errors and noise.  The
         perturbed pressure and temperature are converted to crystal
-        frequencies with compute_freqs(), and the Measurement's pressure and
-        temperature are then evaluated from those frequencies, so the two
-        match exactly, as they do on a real sensor.  Raises ValueError if
-        compute_freqs() finds no solution.
+        frequencies by inverting the polynomials, as compute_freqs() does,
+        and the Measurement's pressure and temperature are then evaluated
+        from those frequencies, so the two match exactly, as they do on a
+        real sensor.
+
+        A perturbed value is out of range if the polynomial can't be
+        inverted for it, or if its frequency is outside the polynomial's
+        calibration window by more than WINDOW_MARGIN of the window's width;
+        the pressure is also out of range if the temperature frequency is
+        outside the pressure polynomial's temperature window by that much.
+        Out-of-range values are reported as None; see Measurement.
         '''
         p  = pressure_psi
         t  = temp_c
@@ -194,7 +223,24 @@ class FakeSensor(abc.ABC):
         t += self.t_error_offset_c + self.t_error_slope * (t - AMBIENT_C)
         p += self.rng.uniform(-self.p_noise_psi, self.p_noise_psi)
         t += self.rng.uniform(-self.t_noise_c, self.t_noise_c)
-        ft, fp = self.compute_freqs(t, p)
+
+        try:
+            ft = self._temp_freq(t)
+        except ValueError:
+            ft = None
+        if ft is None or not _in_window(ft, self.t_poly.pf.domain):
+            return Measurement(self, self.time_ns_increasing(), None, None,
+                               None, None)
+
+        try:
+            fp = self._pressure_freq(ft, p)
+        except ValueError:
+            fp = None
+        if (fp is None or not _in_window(fp, self.p_poly.x_domain) or
+                not _in_window(ft, self.p_poly.y_domain)):
+            return Measurement(self, self.time_ns_increasing(), None,
+                               self.t_poly(ft), None, ft)
+
         return Measurement(self, self.time_ns_increasing(),
                            self.p_poly(fp, ft), self.t_poly(ft), fp, ft)
 
@@ -213,15 +259,18 @@ class FakeSensor(abc.ABC):
         coefs matrix with coefs[i][j] the coefficient of x**i * y**j on the
         mapped [-1, 1] range).
         '''
+        ft = self._temp_freq(temp_c)
+        return ft, self._pressure_freq(ft, pressure_psi)
+
+    def _temp_freq(self, temp_c):
         pf = self.t_poly.pf
-        ft = _invert_poly(pf.coef, temp_c, pf.domain, pf.window)
+        return _invert_poly(pf.coef, temp_c, pf.domain, pf.window)
 
-        C  = numpy.asarray(self.p_poly.coefs)
-        v  = polyutils.mapdomain(ft, self.p_poly.y_domain, (-1, 1))
-        fp = _invert_poly(C @ v**numpy.arange(C.shape[1]), pressure_psi,
-                          self.p_poly.x_domain)
-
-        return ft, fp
+    def _pressure_freq(self, temp_freq, pressure_psi):
+        C = numpy.asarray(self.p_poly.coefs)
+        v = polyutils.mapdomain(temp_freq, self.p_poly.y_domain, (-1, 1))
+        return _invert_poly(C @ v**numpy.arange(C.shape[1]), pressure_psi,
+                            self.p_poly.x_domain)
 
     def time_ns_increasing(self):
         '''
@@ -256,8 +305,7 @@ class StaticFakeSensor(FakeSensor):
     def read_measurement(self):
         '''
         Returns a Measurement taken at the current crystal frequencies,
-        including the simulated errors and noise.  Raises ValueError if
-        compute_freqs() finds no solution for the perturbed values.
+        including the simulated errors and noise.
         '''
         with self.lock:
             fp = self.pressure_freq_hz

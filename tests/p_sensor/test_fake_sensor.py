@@ -231,6 +231,16 @@ class TestStaticFakeSensor(unittest.TestCase):
         self.assertEqual(readings(7), readings(7))
         self.assertNotEqual(readings(7), readings(8))
 
+    def test_out_of_range_reading(self):
+        # An error that takes the reading past full scale gives an
+        # out-of-range reading rather than an exception.
+        s = StaticFakeSensor('S', *self.polys, pressure_psi=10000,
+                             p_error_offset_psi=2000)
+        m = s.read_measurement()
+        self.assertIsNone(m.pressure_psi)
+        self.assertIsNone(m.pressure_freq)
+        self.assertClose(m.temp_c, AMBIENT_C)
+
     def test_time_ns_increasing(self):
         s = StaticFakeSensor('S', *self.polys)
         with mock.patch('xtalx.p_sensor.fake_sensor.time',
@@ -296,11 +306,73 @@ class TestFakeSensor(unittest.TestCase):
             self.assertLessEqual(abs(m.temp_c - 50), 0.01 + 1e-9)
             self.assertConsistent(s, m)
 
-    def test_get_perturbed_measurement_no_solution(self):
+    def assertNoPressure(self, m):
+        self.assertIsNone(m.pressure_psi)
+        self.assertIsNone(m.pressure_freq)
+
+    def assertNothing(self, m):
+        self.assertNoPressure(m)
+        self.assertIsNone(m.temp_c)
+        self.assertIsNone(m.temp_freq)
+
+    def test_temperature_no_solution(self):
         s        = ConditionsSensor('S', *self.polys)
         s.t_poly = QUADRATIC_T_POLY
-        with self.assertRaises(ValueError):
-            s.get_perturbed_measurement(-1, AMBIENT_PSI)
+        m        = s.get_perturbed_measurement(-1, AMBIENT_PSI)
+        self.assertIs(m.sensor, s)
+        self.assertIsNotNone(m.time_ns)
+        self.assertNothing(m)
+
+    def test_temperature_window(self):
+        # The window is -40 to 150 C (1900 Hz); 10% of it is 19 C.
+        s = ConditionsSensor('S', *self.polys)
+        for temp_c in (-55, 165):
+            with self.subTest(temp_c=temp_c):
+                m = s.get_perturbed_measurement(temp_c, AMBIENT_PSI)
+                self.assertClose(m.temp_c, temp_c)
+                self.assertClose(m.pressure_psi, AMBIENT_PSI)
+        for temp_c in (-65, 175, 250):
+            with self.subTest(temp_c=temp_c):
+                self.assertNothing(
+                    s.get_perturbed_measurement(temp_c, AMBIENT_PSI))
+
+    def test_pressure_no_solution(self):
+        # The made-up pressure polynomial is a quadratic that peaks at about
+        # 36500 PSI for a 10000 PSI sensor.
+        s = ConditionsSensor('S', *self.polys)
+        m = s.get_perturbed_measurement(AMBIENT_C, 50000)
+        self.assertNoPressure(m)
+        self.assertClose(m.temp_c, AMBIENT_C)
+        self.assertIsNotNone(m.temp_freq)
+
+    def test_pressure_window(self):
+        # 10500 and -500 PSI need frequencies inside the 10% margin; 15000
+        # and -1500 PSI need frequencies outside it.
+        s = ConditionsSensor('S', *self.polys)
+        for pressure_psi in (-500, 10500):
+            with self.subTest(pressure_psi=pressure_psi):
+                m = s.get_perturbed_measurement(AMBIENT_C, pressure_psi)
+                self.assertClose(m.pressure_psi, pressure_psi)
+                self.assertConsistent(s, m)
+        for pressure_psi in (-1500, 15000):
+            with self.subTest(pressure_psi=pressure_psi):
+                m = s.get_perturbed_measurement(AMBIENT_C, pressure_psi)
+                self.assertNoPressure(m)
+                self.assertClose(m.temp_c, AMBIENT_C)
+
+    def test_pressure_polynomial_temperature_window(self):
+        # A pressure polynomial calibrated only from about 27 to 77 C
+        # (262000-262500 Hz, so a 50 Hz margin): at 0 C the temperature
+        # is in range but the pressure isn't.
+        t_poly, p_poly = self.polys
+        narrow = PolynomialFit2D(p_poly.x_domain, (262000, 262500),
+                                 p_poly.coefs)
+        s = ConditionsSensor('S', t_poly, narrow)
+        m = s.get_perturbed_measurement(0, 5000)
+        self.assertClose(m.temp_c, 0)
+        self.assertNoPressure(m)
+        m = s.get_perturbed_measurement(50, 5000)
+        self.assertClose(m.pressure_psi, 5000)
 
     def test_read_measurement(self):
         s = ConditionsSensor('S', *self.polys)
