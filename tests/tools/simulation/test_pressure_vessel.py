@@ -1,34 +1,16 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
 import unittest
-from unittest import mock
 
 from xtalx.p_sensor.fake_sensor import AMBIENT_PSI
 from xtalx.tools.simulation import PressureVessel
 
-
-class FakeClock:
-    '''
-    Stands in for the time module inside pressure_vessel, so that a test
-    decides what time.monotonic() returns instead of waiting in real time.
-    '''
-    def __init__(self, t=1000.0):
-        self.t = t
-
-    def monotonic(self):
-        return self.t
-
-    def advance(self, dt):
-        self.t += dt
+from .fake_clock import install_fake_clock
 
 
 class TestPressureVessel(unittest.TestCase):
     def setUp(self):
-        self.clock = FakeClock()
-        patcher = mock.patch('xtalx.tools.simulation.pressure_vessel.time',
-                             self.clock)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.clock = install_fake_clock(self)
 
     def assertPressure(self, actual, expected):
         self.assertAlmostEqual(actual, expected,
