@@ -90,7 +90,7 @@ class TestPressureSensor(unittest.TestCase):
 
     def test_with_controller(self):
         s  = PressureSensor('S', *self.polys, self.vessel)
-        pc = PressureController(self.vessel)
+        pc = PressureController(self.vessel, s)
         pc.set_setpoint(5000)
         # An hour of polling once a second: the sensor always reads inside
         # the control band.
