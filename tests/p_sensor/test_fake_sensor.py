@@ -1,8 +1,10 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
 import unittest
+from unittest import mock
 
-from xtalx.p_sensor import make_fake_polynomials
+from xtalx.p_sensor import FakeSensor, make_fake_polynomials
+from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
 from xtalx.tools.math import PolynomialFit1D, PolynomialFit2D
 
 
@@ -81,3 +83,142 @@ class TestMakeFakePolynomials(unittest.TestCase):
             for ft in (261380, 263280):
                 self.assertLess(abs(p_poly(fp, ft) - p_poly(fp, 262000)),
                                 0.001 * 10000)
+
+
+# T = u**2 on the mapped window u in [-1, 1]: a temperature polynomial with
+# no solution below 0 C, for testing compute_freqs() failures.
+QUADRATIC_T_POLY = PolynomialFit1D.from_domain_coefs((261000, 263000),
+                                                     [0, 0, 1])
+
+
+class FakeTime:
+    '''
+    Stands in for the time module inside fake_sensor, returning the given
+    time_ns() values in turn.
+    '''
+    def __init__(self, times_ns):
+        self.times_ns = list(times_ns)
+
+    def time_ns(self):
+        return self.times_ns.pop(0)
+
+
+class TestFakeSensor(unittest.TestCase):
+    def setUp(self):
+        self.polys = make_fake_polynomials(10000)
+
+    def assertClose(self, actual, expected):
+        self.assertAlmostEqual(actual, expected,
+                               delta=1e-9 * max(1, abs(expected)))
+
+    def assertConsistent(self, s, m):
+        '''
+        The Measurement's values are exactly its sensor's polynomials
+        evaluated at its frequencies.
+        '''
+        self.assertEqual(s.p_poly(m.pressure_freq, m.temp_freq),
+                         m.pressure_psi)
+        self.assertEqual(s.t_poly(m.temp_freq), m.temp_c)
+
+    def test_str(self):
+        s = FakeSensor('FAKE-1', *self.polys)
+        self.assertEqual(s.serial_num, 'FAKE-1')
+        self.assertEqual(str(s), 'FakeSensor(FAKE-1)')
+
+    def test_defaults_read_ambient(self):
+        s = FakeSensor('S', *self.polys)
+        m = s.read_measurement()
+        self.assertIs(m.sensor, s)
+        self.assertClose(m.pressure_psi, AMBIENT_PSI)
+        self.assertClose(m.temp_c, AMBIENT_C)
+        self.assertClose(m.pressure_freq, s.pressure_freq_hz)
+        self.assertClose(m.temp_freq, s.temp_freq_hz)
+        self.assertConsistent(s, m)
+
+    def test_constructor_conditions(self):
+        s = FakeSensor('S', *self.polys, pressure_psi=5000, temp_c=80)
+        m = s.read_measurement()
+        self.assertClose(m.pressure_psi, 5000)
+        self.assertClose(m.temp_c, 80)
+
+    def test_compute_freqs_round_trip(self):
+        s = FakeSensor('S', *self.polys)
+        for temp_c in (-40, 0, 22, 85, 150):
+            for pressure_psi in (0, 1, 13.5, 5000, 9999, 10000):
+                with self.subTest(temp_c=temp_c, pressure_psi=pressure_psi):
+                    ft, fp = s.compute_freqs(temp_c, pressure_psi)
+                    self.assertClose(s.t_poly(ft), temp_c)
+                    self.assertClose(s.p_poly(fp, ft), pressure_psi)
+
+    def test_compute_freqs_no_solution(self):
+        s        = FakeSensor('S', *self.polys)
+        s.t_poly = QUADRATIC_T_POLY
+        with self.assertRaises(ValueError):
+            s.compute_freqs(-1, AMBIENT_PSI)
+
+    def test_set_temp_pressure(self):
+        s = FakeSensor('S', *self.polys)
+        s.set_temp_pressure(-10, 7500)
+        m = s.read_measurement()
+        self.assertClose(m.pressure_psi, 7500)
+        self.assertClose(m.temp_c, -10)
+
+    def test_set_temp_pressure_failure_keeps_frequencies(self):
+        s        = FakeSensor('S', *self.polys)
+        s.t_poly = QUADRATIC_T_POLY
+        freqs    = (s.temp_freq_hz, s.pressure_freq_hz)
+        with self.assertRaises(ValueError):
+            s.set_temp_pressure(-1, AMBIENT_PSI)
+        self.assertEqual((s.temp_freq_hz, s.pressure_freq_hz), freqs)
+
+    def test_error_terms(self):
+        s = FakeSensor('S', *self.polys, p_error_offset_psi=0.5,
+                       p_error_slope=1e-4, t_error_offset_c=-0.05,
+                       t_error_slope=2e-3)
+        m = s.read_measurement()
+        self.assertClose(m.pressure_psi, AMBIENT_PSI + 0.5)
+        self.assertClose(m.temp_c, AMBIENT_C - 0.05)
+        self.assertConsistent(s, m)
+
+        s.set_temp_pressure(80, 5000)
+        m = s.read_measurement()
+        self.assertClose(m.pressure_psi,
+                         5000 + 0.5 + 1e-4 * (5000 - AMBIENT_PSI))
+        self.assertClose(m.temp_c, 80 - 0.05 + 2e-3 * (80 - AMBIENT_C))
+        self.assertConsistent(s, m)
+
+    def test_noise(self):
+        s  = FakeSensor('S', *self.polys, p_noise_psi=1, t_noise_c=0.01,
+                        seed=1)
+        ms = [s.read_measurement() for _ in range(2000)]
+        dp = [m.pressure_psi - AMBIENT_PSI for m in ms]
+        dt = [m.temp_c - AMBIENT_C for m in ms]
+        self.assertLessEqual(max(abs(x) for x in dp), 1 + 1e-9)
+        self.assertLessEqual(max(abs(x) for x in dt), 0.01 + 1e-9)
+        self.assertGreater(max(dp) - min(dp), 1.9)
+        self.assertGreater(max(dt) - min(dt), 0.019)
+        for m in ms:
+            self.assertConsistent(s, m)
+
+    def test_noise_after_error(self):
+        s = FakeSensor('S', *self.polys, p_error_offset_psi=10,
+                       p_noise_psi=1, seed=1)
+        for _ in range(200):
+            m = s.read_measurement()
+            self.assertLessEqual(abs(m.pressure_psi - AMBIENT_PSI - 10),
+                                 1 + 1e-9)
+
+    def test_seed(self):
+        def readings(seed):
+            s = FakeSensor('S', *self.polys, p_noise_psi=1, seed=seed)
+            return [s.read_measurement().pressure_psi for _ in range(5)]
+
+        self.assertEqual(readings(7), readings(7))
+        self.assertNotEqual(readings(7), readings(8))
+
+    def test_time_ns_increasing(self):
+        s = FakeSensor('S', *self.polys)
+        with mock.patch('xtalx.p_sensor.fake_sensor.time',
+                        FakeTime([1000, 2000, 1500, 1500, 5000])):
+            times = [s.read_measurement().time_ns for _ in range(5)]
+        self.assertEqual(times, [1000, 2000, 2001, 2002, 5000])
