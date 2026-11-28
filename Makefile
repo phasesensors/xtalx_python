@@ -27,8 +27,8 @@ MODULES := \
 	xtalx/tools/z_sensor/*.py
 PYTHON := python3
 
-FLAKE_MODULES := xtalx
-LINT_MODULES  := xtalx
+FLAKE_MODULES := xtalx tests
+LINT_MODULES  := xtalx tests
 WHEEL_PATH    := dist/$(MODULE)-$(MODULE_VERS)-py3-none-any.whl
 TGZ_PATH      := dist/$(MODULE)-$(MODULE_VERS).tar.gz
 
@@ -42,7 +42,7 @@ clean:
 	find . -name __pycache__ | xargs rm -r 2>/dev/null || true
 
 .PHONY: test
-test: flake8 lint
+test: flake8 lint unittest
 
 .PHONY: flake8
 flake8:
@@ -51,6 +51,10 @@ flake8:
 .PHONY: lint
 lint:
 	pylint -j2 $(LINT_MODULES)
+
+.PHONY: unittest
+unittest:
+	$(PYTHON) -m unittest discover -s tests -t .
 
 .PHONY: install
 install: $(WHEEL_PATH) | uninstall
