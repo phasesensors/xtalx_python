@@ -110,6 +110,57 @@ class TestPressureController(unittest.TestCase):
         self.assertTrue(self.pc.poll())
         self.assertPressure(self.vessel.get_pressure(), 10000)
 
+    def test_acts_on_measured_pressure(self):
+        # A sensor reading 0.5 PSI high makes the controller leave the true
+        # pressure 0.5 PSI below the setpoint.
+        self.pc = make_controller(self.vessel, p_error_offset_psi=0.5)
+        self.pc.set_setpoint(1000)
+        self.assertTrue(self.pc.poll())
+        self.assertPressure(self.vessel.get_pressure(), 999.5)
+        m = self.pc.sensor.read_measurement()
+        self.assertPressure(m.pressure_psi, 1000)
+
+    def test_out_of_range_sensor(self):
+        # A 100 PSI sensor can't measure 5000 PSI: after the first kick the
+        # controller can't tell where the pressure is and leaves it alone.
+        sensor  = PressureSensor('SMALL', *make_fake_polynomials(100),
+                                 self.vessel)
+        self.pc = PressureController(self.vessel, sensor)
+        self.pc.set_setpoint(5000)
+        self.assertTrue(self.pc.poll())
+        self.assertIsNone(sensor.read_measurement().pressure_psi)
+        self.assertEqual(self.run_for(600, dt=1), [])
+        # Two 99% decay times later, the pressure has decayed undisturbed to
+        # within 0.01**2 of its equilibrium, well outside the control band.
+        p_inf = AMBIENT_PSI + 0.999 * (5000 - AMBIENT_PSI)
+        self.assertPressure(self.vessel.get_pressure(),
+                            p_inf + (5000 - p_inf) * 0.01**2)
+        self.assertGreater(5000 - self.vessel.get_pressure(), 4)
+
+    def run_noisy(self, seed, secs=600, dt=0.5):
+        '''
+        Controls to 10000 PSI with a sensor with 0.2 PSI of noise, seeded
+        with seed, and returns the kick times.
+        '''
+        self.clock.t = 1000.0
+        self.vessel  = PressureVessel()
+        self.pc      = make_controller(self.vessel, p_noise_psi=0.2,
+                                       seed=seed)
+        self.pc.set_setpoint(10000)
+        return self.run_for(secs, dt=dt)
+
+    def test_noisy_sensor_settles(self):
+        kicks = self.run_noisy(seed=1, secs=1200)
+        self.assertGreaterEqual(len(kicks), 5)
+        self.assertLessEqual(abs(self.vessel.p_inf - 10000), 1)
+        self.assertEqual(self.run_for(3600, dt=2), [])
+        self.assertLessEqual(
+            abs(self.pc.sensor.read_measurement().pressure_psi - 10000), 1)
+
+    def test_noisy_sensor_is_repeatable(self):
+        self.assertEqual(self.run_noisy(seed=7), self.run_noisy(seed=7))
+        self.assertNotEqual(self.run_noisy(seed=7), self.run_noisy(seed=8))
+
     def test_settles_after_step_up(self):
         self.assertSettles(10000)
 
