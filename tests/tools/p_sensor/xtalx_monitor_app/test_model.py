@@ -1,0 +1,292 @@
+# Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
+# All rights reserved.
+import math
+import threading
+import time
+import unittest
+
+from xtalx.p_sensor import FakeSensor
+from xtalx.tools.p_sensor.xtalx_monitor_app import model
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
+    SHOW_ALL, SHOW_NONE, SHOW_SOME, Monitor, Sample, SensorEntry,
+    show_all_state, show_all_target)
+
+
+# Sample quickly so the threaded tests don't take long.
+PERIOD = 0.01
+
+
+def wait_for(cond, timeout=5):
+    '''
+    Waits until cond() is true, failing after timeout seconds.
+    '''
+    deadline = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > deadline:
+            raise AssertionError('Timed out waiting for condition.')
+        time.sleep(0.005)
+
+
+class TestShowAll(unittest.TestCase):
+    def test_state(self):
+        self.assertEqual(show_all_state([]), SHOW_NONE)
+        self.assertEqual(show_all_state([False, False]), SHOW_NONE)
+        self.assertEqual(show_all_state([True, False]), SHOW_SOME)
+        self.assertEqual(show_all_state([True]), SHOW_ALL)
+        self.assertEqual(show_all_state(iter([True, True])), SHOW_ALL)
+
+    def test_target(self):
+        # Clicking when all or some are shown hides them all; clicking when
+        # none are shown shows them all.
+        self.assertFalse(show_all_target(SHOW_ALL))
+        self.assertFalse(show_all_target(SHOW_SOME))
+        self.assertTrue(show_all_target(SHOW_NONE))
+
+
+class FixedSensor(FakeSensor):
+    '''
+    Returns a fixed reading, or out-of-range values if out_of_range is set.
+    '''
+    out_of_range = False
+
+    def read_measurement(self):
+        if self.out_of_range:
+            return self.get_perturbed_measurement(500, 1e9)
+        return self.get_perturbed_measurement(22, 100)
+
+
+class TestSensorEntry(unittest.TestCase):
+    def setUp(self):
+        self.monitor = Monitor(period=PERIOD)
+        self.sensor  = FixedSensor('FIXED', *self.monitor.polys)
+        self.entry   = SensorEntry(self.monitor, 'FIXED', self.sensor)
+
+    def test_post_and_drain(self):
+        m = self.sensor.read_measurement()
+        self.entry.post(m)
+        self.assertEqual(self.entry.history, [])
+        new = self.entry.drain()
+        self.assertEqual(len(new), 1)
+        self.assertEqual(self.entry.history, new)
+        s = new[0]
+        self.assertAlmostEqual(s.t, (m.time_ns - self.monitor.t0_ns) / 1e9)
+        self.assertEqual(s.pressure_psi, m.pressure_psi)
+        self.assertEqual(s.temp_c, m.temp_c)
+        self.assertEqual(s.pressure_freq, m.pressure_freq)
+        self.assertEqual(s.temp_freq, m.temp_freq)
+        self.assertFalse(s.is_gap())
+        self.assertEqual(self.entry.drain(), [])
+        self.assertIs(self.entry.latest(), s)
+
+    def test_out_of_range_is_nan(self):
+        self.sensor.out_of_range = True
+        self.entry.post(self.sensor.read_measurement())
+        s = self.entry.drain()[0]
+        self.assertTrue(s.is_gap())
+        for v in (s.pressure_psi, s.temp_c, s.pressure_freq, s.temp_freq):
+            self.assertTrue(math.isnan(v))
+
+    def test_gap(self):
+        before = self.monitor.now_t()
+        self.entry.post_gap()
+        s = self.entry.drain()[0]
+        self.assertTrue(s.is_gap())
+        self.assertGreaterEqual(s.t, before)
+        self.assertLessEqual(s.t, self.monitor.now_t())
+
+    def test_latest_empty(self):
+        self.assertIsNone(self.entry.latest())
+        self.assertFalse(self.entry.connected)
+
+
+class TestMonitor(unittest.TestCase):
+    def setUp(self):
+        self.monitor = Monitor(period=PERIOD, seed=1)
+        self.addCleanup(self.monitor.shutdown)
+
+    def samples(self, entry):
+        entry.drain()
+        return [s for s in entry.history if not s.is_gap()]
+
+    def test_names_never_reused(self):
+        m  = self.monitor
+        es = [m.add_sensor() for _ in range(3)]
+        self.assertEqual([e.name for e in es], ['FAKE-1', 'FAKE-2', 'FAKE-3'])
+        m.remove(es[2])
+        self.assertEqual(m.add_sensor().name, 'FAKE-4')
+        self.assertEqual([e.name for e in m.entries],
+                         ['FAKE-1', 'FAKE-2', 'FAKE-4'])
+
+    def test_sensors_sample_periodically(self):
+        e = self.monitor.add_sensor()
+        self.assertTrue(e.connected)
+        wait_for(lambda: len(self.samples(e)) >= 20)
+        ts = [s.t for s in self.samples(e)]
+        for t0, t1 in zip(ts, ts[1:]):
+            self.assertLess(t0, t1)
+        # On average one sample per period; allow for a loaded machine.
+        dt = (ts[19] - ts[0]) / 19
+        self.assertGreater(dt, PERIOD * 0.8)
+        self.assertLess(dt, PERIOD * 3)
+
+    def test_sensors_have_different_phases(self):
+        es     = [self.monitor.add_sensor() for _ in range(3)]
+        phases = {e.thread.phase for e in es}
+        self.assertEqual(len(phases), 3)
+        for p in phases:
+            self.assertGreaterEqual(p, 0)
+            self.assertLessEqual(p, PERIOD)
+
+    def test_seeded_sensors_are_repeatable(self):
+        def errors(seed):
+            m = Monitor(period=PERIOD, seed=seed)
+            self.addCleanup(m.shutdown)
+            s = m.add_sensor().sensor
+            return (s.p_error_offset_psi, s.p_error_slope,
+                    s.t_error_offset_c)
+        self.assertEqual(errors(5), errors(5))
+        self.assertNotEqual(errors(5), errors(6))
+        offset, slope, t_offset = errors(5)
+        self.assertLessEqual(abs(offset), model.P_OFFSET_PSI)
+        self.assertLessEqual(abs(slope), model.P_SLOPE)
+        self.assertLessEqual(abs(t_offset), model.T_OFFSET_C)
+
+    def test_first_sensor_is_controllers(self):
+        m  = self.monitor
+        e1 = m.add_sensor()
+        e2 = m.add_sensor()
+        self.assertIs(m.controller_entry, e1)
+        self.assertIs(m.controller.sensor, e1.sensor)
+        self.assertIs(m.controller.vessel, m.vessel)
+        self.assertIs(e2.sensor.vessel, m.vessel)
+
+    def test_controller_sensor_is_protected(self):
+        m = self.monitor
+        e = m.add_sensor()
+        self.assertIsNone(m.minus_action(e))
+        with self.assertRaises(ValueError):
+            m.disconnect(e)
+        with self.assertRaises(ValueError):
+            m.remove(e)
+        self.assertTrue(e.connected)
+        self.assertEqual(m.entries, [e])
+
+    def test_disconnect_and_reconnect(self):
+        m = self.monitor
+        m.add_sensor()
+        e = m.add_sensor()
+        self.assertEqual(m.minus_action(e), 'disconnect')
+        self.assertEqual(m.plus_action(e), 'add')
+        wait_for(lambda: len(self.samples(e)) >= 3)
+
+        thread = e.thread
+        m.disconnect(e)
+        self.assertFalse(e.connected)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(m.minus_action(e), 'remove')
+        self.assertEqual(m.plus_action(e), 'reconnect')
+
+        # The gap is the last sample: nothing arrives while disconnected.
+        e.drain()
+        self.assertTrue(e.latest().is_gap())
+        n = len(e.history)
+        time.sleep(PERIOD * 5)
+        self.assertEqual(e.drain(), [])
+
+        # Disconnecting again does nothing.
+        m.disconnect(e)
+        self.assertEqual(e.drain(), [])
+
+        m.connect(e)
+        self.assertTrue(e.connected)
+        wait_for(lambda: len(self.samples(e)) >= n + 3)
+        gaps = [i for i, s in enumerate(e.history) if s.is_gap()]
+        self.assertEqual(gaps, [n - 1])
+        self.assertLess(e.history[n - 2].t, e.history[n - 1].t)
+        self.assertLess(e.history[n - 1].t, e.history[n].t)
+
+    def test_remove(self):
+        m  = self.monitor
+        e1 = m.add_sensor()
+        e2 = m.add_sensor()
+        thread = e2.thread
+        m.remove(e2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(m.entries, [e1])
+
+    def test_actions_with_nothing_selected(self):
+        self.assertIsNone(self.monitor.minus_action(None))
+        self.assertEqual(self.monitor.plus_action(None), 'add')
+
+    def test_controller_controls_vessel(self):
+        m = self.monitor
+        m.add_sensor()
+        m.add_sensor()
+        m.controller.set_setpoint(1000)
+        wait_for(lambda: abs(m.vessel.get_pressure() - 1000) < 5)
+
+    def test_set_controller_entry(self):
+        m  = self.monitor
+        e1 = m.add_sensor()
+        e2 = m.add_sensor()
+        m.set_controller_entry(e2)
+        self.assertIs(m.controller_entry, e2)
+        self.assertIs(m.controller.sensor, e2.sensor)
+        self.assertIsNone(m.minus_action(e2))
+        self.assertEqual(m.minus_action(e1), 'disconnect')
+
+        # The old controller sensor can now go, and control continues.
+        m.disconnect(e1)
+        m.controller.set_setpoint(2000)
+        wait_for(lambda: abs(m.vessel.get_pressure() - 2000) < 5)
+
+        with self.assertRaises(ValueError):
+            m.set_controller_entry(e1)
+        self.assertIs(m.controller_entry, e2)
+
+    def test_controller_polled_from_its_sensors_thread(self):
+        # Every poll comes from the controller's sensor's own thread, so
+        # that sensor is never read from two threads at once.
+        m       = self.monitor
+        e1      = m.add_sensor()
+        e2      = m.add_sensor()
+        callers = []
+        poll    = m.controller.poll
+
+        def recording_poll():
+            callers.append(threading.current_thread())
+            return poll()
+
+        m.controller.poll = recording_poll
+        wait_for(lambda: len(callers) >= 3)
+        m.set_controller_entry(e2)
+        n = len(callers)
+        wait_for(lambda: len(callers) >= n + 3)
+        m.shutdown()
+        # set_controller_entry() switches under the lock that each poll
+        # holds, so every poll after it comes from the new sensor's thread.
+        self.assertEqual({t.name for t in callers[:n]}, {'Sensor FAKE-1'})
+        self.assertEqual({t.name for t in callers[n:]}, {'Sensor FAKE-2'})
+        self.assertIsNot(e1.sensor, e2.sensor)
+
+    def test_shutdown(self):
+        m       = self.monitor
+        es      = [m.add_sensor() for _ in range(3)]
+        threads = [e.thread for e in es]
+        m.shutdown()
+        for t in threads:
+            self.assertFalse(t.is_alive())
+        for e in es:
+            self.assertFalse(e.connected)
+        m.shutdown()
+
+
+class TestSample(unittest.TestCase):
+    def test_gap(self):
+        s = Sample.gap(12.5)
+        self.assertEqual(s.t, 12.5)
+        self.assertTrue(s.is_gap())
+
+    def test_partial_nan_is_not_gap(self):
+        s = Sample(1, math.nan, 22, math.nan, 262000)
+        self.assertFalse(s.is_gap())
