@@ -73,11 +73,58 @@ class TestPressureController(unittest.TestCase):
         self.assertPressure(self.vessel.get_pressure(), AMBIENT_PSI)
 
     def test_no_kick_inside_band(self):
-        for setpoint_psi in (AMBIENT_PSI + 0.999, AMBIENT_PSI - 0.999):
+        # Once the setpoint's kick is done, drift inside the band is left
+        # alone.
+        self.pc.set_setpoint(1000)
+        self.assertTrue(self.pc.poll())
+        for p in (1000.999, 999.001):
+            with self.subTest(p=p):
+                self.vessel.step_pressure(p - self.vessel.get_pressure())
+                self.assertFalse(self.pc.poll())
+                self.assertPressure(self.vessel.get_pressure(), p)
+
+    def test_new_setpoint_kicks_inside_band(self):
+        for setpoint_psi in (AMBIENT_PSI + 0.5, AMBIENT_PSI - 0.25,
+                             AMBIENT_PSI - 0.25):
             with self.subTest(setpoint_psi=setpoint_psi):
                 self.pc.set_setpoint(setpoint_psi)
+                self.assertTrue(self.pc.poll())
+                self.assertPressure(self.vessel.get_pressure(),
+                                    setpoint_psi)
                 self.assertFalse(self.pc.poll())
-                self.assertPressure(self.vessel.get_pressure(), AMBIENT_PSI)
+
+    def test_setpoint_kick_waits_for_poll(self):
+        # The sensor is only read in poll(): setting the setpoint doesn't
+        # touch the pressure, and several settings make one kick, to the
+        # last setpoint.
+        for setpoint_psi in (100, 200, AMBIENT_PSI + 0.5):
+            self.pc.set_setpoint(setpoint_psi)
+            self.assertPressure(self.vessel.get_pressure(), AMBIENT_PSI)
+        self.assertTrue(self.pc.poll())
+        self.assertPressure(self.vessel.get_pressure(), AMBIENT_PSI + 0.5)
+        self.assertFalse(self.pc.poll())
+
+    def test_setpoint_kick_waits_for_sensor(self):
+        # While the sensor is out of range the kick stays pending.
+        self.pc.set_setpoint(1000)
+        self.assertTrue(self.pc.poll())
+        sensor  = self.pc.sensor
+        polys   = make_fake_polynomials(100)
+        self.pc.sensor = PressureSensor('SMALL', *polys, self.vessel)
+        self.pc.set_setpoint(1000.5)
+        self.assertFalse(self.pc.poll())
+        self.pc.sensor = sensor
+        self.assertTrue(self.pc.poll())
+        self.assertPressure(self.vessel.get_pressure(), 1000.5)
+
+    def test_setpoint_in_measure_mode_kicks_on_resume(self):
+        self.pc.enter_measure_mode()
+        self.pc.set_setpoint(AMBIENT_PSI + 0.5)
+        self.assertFalse(self.pc.poll())
+        self.assertPressure(self.vessel.get_pressure(), AMBIENT_PSI)
+        self.pc.enter_control_mode()
+        self.assertTrue(self.pc.poll())
+        self.assertPressure(self.vessel.get_pressure(), AMBIENT_PSI + 0.5)
 
     def test_kick_outside_band(self):
         for setpoint_psi in (AMBIENT_PSI + 1.001, AMBIENT_PSI - 1.001):
@@ -90,11 +137,13 @@ class TestPressureController(unittest.TestCase):
 
     def test_control_width(self):
         self.pc = make_controller(self.vessel, control_width_psi=5)
-        self.pc.set_setpoint(AMBIENT_PSI + 4.9)
-        self.assertFalse(self.pc.poll())
-        self.pc.set_setpoint(AMBIENT_PSI + 5.1)
+        self.pc.set_setpoint(1000)
         self.assertTrue(self.pc.poll())
-        self.assertPressure(self.vessel.get_pressure(), AMBIENT_PSI + 5.1)
+        self.vessel.step_pressure(4.9)
+        self.assertFalse(self.pc.poll())
+        self.vessel.step_pressure(0.2)
+        self.assertTrue(self.pc.poll())
+        self.assertPressure(self.vessel.get_pressure(), 1000)
 
     def test_measure_mode_lets_pressure_float(self):
         self.pc.enter_measure_mode()
