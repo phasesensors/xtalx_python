@@ -6,7 +6,7 @@ from .fake_sensor import (FakeSensor, StaticFakeSensor,
 from .xhti import XHTI
 from .xhtis import XHTIS
 from .xhtism import XHTISM
-from .xhtiss import XHTISS
+from .xhtiss import XHTISS, XHTISSProber
 from .xmhti import XMHTI
 from .xti import XTI
 
@@ -71,5 +71,6 @@ __all__ = ['find_xti',
            'XHTIS',
            'XHTISM',
            'XHTISS',
+           'XHTISSProber',
            'XMHTI',
            ]
