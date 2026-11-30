@@ -1,0 +1,243 @@
+# Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
+# All rights reserved.
+'''
+The sidebar's list of sensors, with a "show all" checkbox above it that
+stays in view and '+'/'-' buttons below it.
+'''
+from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QIcon, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout,
+                               QLabel, QListWidget, QListWidgetItem, QStyle,
+                               QStyleOptionButton, QStyleOptionViewItem,
+                               QToolButton, QVBoxLayout, QWidget)
+
+from . import model
+
+
+SWATCH_SIZE = 12
+ENTRY_ROLE  = Qt.ItemDataRole.UserRole
+
+CHECK_STATES = {
+    model.SHOW_NONE: Qt.CheckState.Unchecked,
+    model.SHOW_SOME: Qt.CheckState.PartiallyChecked,
+    model.SHOW_ALL:  Qt.CheckState.Checked,
+}
+SHOW_STATES = {v: k for k, v in CHECK_STATES.items()}
+
+
+def swatch_icon(color):
+    '''
+    Returns a square icon filled with color, an (r, g, b, a) tuple of
+    floats.
+    '''
+    pm = QPixmap(SWATCH_SIZE, SWATCH_SIZE)
+    pm.fill(QColor.fromRgbF(*color))
+    return QIcon(pm)
+
+
+class ShowAllCheckBox(QCheckBox):
+    '''
+    A tristate checkbox the user can only check or uncheck: clicking it
+    when checked or partially checked unchecks it, and clicking it when
+    unchecked checks it.  The partial state is set by the program.
+    '''
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTristate(True)
+
+    def nextCheckState(self):
+        state = SHOW_STATES[self.checkState()]
+        self.setCheckState(Qt.CheckState.Checked
+                           if model.show_all_target(state) else
+                           Qt.CheckState.Unchecked)
+
+    def indicator_center_x(self):
+        '''
+        Returns the x coordinate of the middle of the check box's indicator,
+        relative to the widget.
+        '''
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        r = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator,
+                                        opt, self)
+        return r.x() + r.width() / 2
+
+
+class HeaderLabel(QLabel):
+    '''
+    The header's text, which toggles the "show all" checkbox when clicked,
+    as a checkbox's own text would.
+    '''
+    def __init__(self, text, check_box):
+        super().__init__(text)
+        self.check_box = check_box
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.check_box.click()
+
+
+class SensorListPanel(QWidget):
+    visibility_changed = Signal(object, bool)
+    selection_changed  = Signal()
+    plus_clicked       = Signal()
+    minus_clicked      = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.items = {}
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # The header sits outside the list, so it never scrolls away.
+        # _align_header() places its checkbox over the rows' checkboxes and
+        # its text over the rows' colour swatches.
+        self.header   = QWidget()
+        self.show_all = ShowAllCheckBox(self.header)
+        self.show_all.setToolTip('Show or hide all sensors')
+        self.show_all.clicked.connect(self._show_all_clicked)
+        self.header_label = HeaderLabel('Sensors', self.show_all)
+        self.header_label.setParent(self.header)
+        self.header.setFixedHeight(
+            max(self.show_all.sizeHint().height(),
+                self.header_label.sizeHint().height()) + 8)
+        layout.addWidget(self.header)
+
+        self.list = QListWidget()
+        # A fixed icon size makes _row_option() match the real rows.
+        self.list.setIconSize(QSize(SWATCH_SIZE, SWATCH_SIZE))
+        self.list.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection)
+        self.list.itemChanged.connect(self._item_changed)
+        self.list.itemSelectionChanged.connect(self.selection_changed)
+        layout.addWidget(self.list, 1)
+
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 4, 0, 0)
+        buttons.setSpacing(2)
+        self.plus  = QToolButton()
+        self.plus.setText('+')
+        self.plus.clicked.connect(self.plus_clicked)
+        self.minus = QToolButton()
+        self.minus.setText('−')
+        self.minus.clicked.connect(self.minus_clicked)
+        buttons.addWidget(self.plus)
+        buttons.addWidget(self.minus)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+
+        self._update_show_all()
+
+    def _row_option(self):
+        '''
+        Returns the style option the list draws its first row with, in
+        viewport coordinates, or None if the list is empty.
+        '''
+        if not self.list.count():
+            return None
+        idx = self.list.model().index(0, 0)
+        opt = QStyleOptionViewItem()
+        self.list.initViewItemOption(opt)
+        opt.rect = self.list.visualRect(idx)
+        self.list.itemDelegate().initStyleOption(opt, idx)
+        return opt
+
+    def _align_header(self):
+        '''
+        Places the header's checkbox so its indicator is centred over the
+        rows' checkboxes, and its text so it starts where the rows' colour
+        swatches do.
+        '''
+        opt = self._row_option()
+        if opt is None:
+            return
+        style = self.list.style()
+        check = style.subElementRect(
+            QStyle.SubElement.SE_ItemViewItemCheckIndicator, opt, self.list)
+        deco  = style.subElementRect(
+            QStyle.SubElement.SE_ItemViewItemDecoration, opt, self.list)
+        vp_x  = self.list.viewport().mapTo(self, QPoint(0, 0)).x()
+
+        h  = self.header.height()
+        cb = self.show_all.sizeHint()
+        x  = vp_x + check.x() + check.width() / 2
+        self.show_all.setGeometry(
+            round(x - self.show_all.indicator_center_x()),
+            (h - cb.height()) // 2, cb.width(), cb.height())
+        # Start the text's first glyph, not its side bearing, at the swatch.
+        label = self.header_label
+        lh    = label.sizeHint().height()
+        lx    = (vp_x + deco.x() -
+                 label.fontMetrics().leftBearing(label.text()[0]))
+        label.setGeometry(lx, (h - lh) // 2, self.header.width(), lh)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._align_header()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._align_header()
+
+    def add_entry(self, entry):
+        item = QListWidgetItem(swatch_icon(entry.color), entry.name)
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled |
+                      Qt.ItemFlag.ItemIsSelectable |
+                      Qt.ItemFlag.ItemIsUserCheckable)
+        item.setData(ENTRY_ROLE, entry)
+        item.setCheckState(Qt.CheckState.Checked if entry.visible else
+                           Qt.CheckState.Unchecked)
+        self.items[entry] = item
+        self.list.addItem(item)
+        self.set_connected(entry, entry.connected)
+        self._update_show_all()
+        self._align_header()
+
+    def remove_entry(self, entry):
+        item = self.items.pop(entry)
+        self.list.takeItem(self.list.row(item))
+        self._update_show_all()
+
+    def set_connected(self, entry, connected):
+        '''
+        Greys out a disconnected sensor's name.
+        '''
+        item = self.items[entry]
+        if connected:
+            item.setData(Qt.ItemDataRole.ForegroundRole, None)
+        else:
+            item.setForeground(QBrush(self.palette().color(
+                self.palette().ColorGroup.Disabled,
+                self.palette().ColorRole.Text)))
+
+    def selected_entry(self):
+        items = self.list.selectedItems()
+        return items[0].data(ENTRY_ROLE) if items else None
+
+    def set_button_tips(self, plus_tip, minus_tip):
+        '''
+        Sets the buttons' tooltips; a None minus_tip disables '-'.
+        '''
+        self.plus.setToolTip(plus_tip)
+        self.minus.setEnabled(minus_tip is not None)
+        self.minus.setToolTip(minus_tip or '')
+
+    def _item_changed(self, item):
+        entry   = item.data(ENTRY_ROLE)
+        visible = item.checkState() == Qt.CheckState.Checked
+        if entry is not None and visible != entry.visible:
+            self.visibility_changed.emit(entry, visible)
+        self._update_show_all()
+
+    def _show_all_clicked(self):
+        visible = self.show_all.checkState() == Qt.CheckState.Checked
+        for item in self.items.values():
+            item.setCheckState(Qt.CheckState.Checked if visible else
+                               Qt.CheckState.Unchecked)
+        self._update_show_all()
+
+    def _update_show_all(self):
+        state = model.show_all_state(e.visible for e in self.items)
+        self.show_all.setCheckState(CHECK_STATES[state])
