@@ -1,9 +1,9 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
 '''
-Monitors several XtalX pressure sensors at once.  For now the sensors are
-all simulated, measuring one simulated vessel whose pressure is set by a
-simulated pressure controller.
+Monitors several XtalX pressure sensors at once: every XTI on the USB bus,
+claimed as it appears, and any number of simulated sensors measuring one
+simulated vessel whose pressure is set by a simulated pressure controller.
 '''
 import argparse
 import sys
@@ -26,7 +26,7 @@ UPDATE_PERIOD_MS  = 50
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, nsensors=1, seed=None):
+    def __init__(self, nsensors=1, seed=None, scan_xtis=True):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
@@ -74,6 +74,8 @@ class MainWindow(QMainWindow):
 
         for _ in range(max(nsensors, 1)):
             self._add_sensor()
+        if scan_xtis:
+            self.monitor.start_scanning()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._update)
@@ -88,8 +90,9 @@ class MainWindow(QMainWindow):
 
     def _sensors_changed(self):
         m = self.monitor
-        self.ctl.set_entries([e for e in m.entries if e.connected],
-                             m.controller_entry)
+        self.ctl.set_entries(
+            [e for e in m.entries if e.connected and not e.is_real],
+            m.controller_entry)
         self._update_buttons()
         self._update_readout()
 
@@ -161,7 +164,30 @@ class MainWindow(QMainWindow):
     def _drain(self, entry):
         self.plots.append(entry, entry.drain())
 
+    def _update_real_sensors(self):
+        '''
+        Starts reading the XTIs the scanner has found and greys out the
+        ones that have departed.
+        '''
+        changed = False
+        for entry, is_new in self.monitor.attach_found():
+            if is_new:
+                self.plots.add_entry(entry)
+                self.sensors.add_entry(entry)
+            else:
+                self.sensors.set_connected(entry, True)
+            self.statusBar().showMessage('%s connected.' % entry.name, 5000)
+            changed = True
+        for entry in self.monitor.poll_departures():
+            self.sensors.set_connected(entry, False)
+            self.statusBar().showMessage('%s departed: %s'
+                                         % (entry.name, entry.error), 10000)
+            changed = True
+        if changed:
+            self._sensors_changed()
+
     def _update(self):
+        self._update_real_sensors()
         for entry in self.monitor.entries:
             self._drain(entry)
         self.plots.update_readout(self.plots.readout)
@@ -170,8 +196,8 @@ class MainWindow(QMainWindow):
     # Shutdown.
     def shutdown(self):
         '''
-        Stops the updates and joins every sensor thread.  Safe to call more
-        than once.
+        Stops the updates, then the scanner and every sensor thread.  Safe
+        to call more than once.
         '''
         self.timer.stop()
         self.monitor.shutdown()
@@ -187,12 +213,15 @@ def main(argv=None):
                         help='Number of fake sensors to start with.')
     parser.add_argument('--seed', type=int,
                         help="Seed for the fake sensors' errors and noise.")
+    parser.add_argument('--no-xti', action='store_true',
+                        help="Don't look for XTI sensors.")
     args, qt_args = parser.parse_known_args(argv)
 
     glotlib2.pyside6.init_backend(msaa=MSAA)
     QApplication.setApplicationName(APP_NAME)
     app = QApplication([APP_NAME] + qt_args)
-    w   = MainWindow(nsensors=args.sensors, seed=args.seed)
+    w   = MainWindow(nsensors=args.sensors, seed=args.seed,
+                     scan_xtis=not args.no_xti)
     try:
         w.show()
         rc = app.exec()

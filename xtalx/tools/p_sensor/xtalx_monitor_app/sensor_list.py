@@ -202,7 +202,8 @@ class SensorListPanel(QWidget):
 
     def set_connected(self, entry, connected):
         '''
-        Greys out a disconnected sensor's name.
+        Greys out a disconnected sensor's name.  A sensor that departed
+        because of an error shows the error as its tooltip.
         '''
         item = self.items[entry]
         if connected:
@@ -211,6 +212,10 @@ class SensorListPanel(QWidget):
             item.setForeground(QBrush(self.palette().color(
                 self.palette().ColorGroup.Disabled,
                 self.palette().ColorRole.Text)))
+        if not connected and entry.error is not None:
+            item.setToolTip('Departed: %s' % entry.error)
+        else:
+            item.setToolTip('')
 
     def selected_entry(self):
         items = self.list.selectedItems()
