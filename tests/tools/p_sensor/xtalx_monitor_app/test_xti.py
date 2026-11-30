@@ -172,7 +172,7 @@ class XtiTestCase(unittest.TestCase):
                 xti.fail.set()
 
     def scan_and_attach(self):
-        self.monitor.scan_xtis()
+        self.monitor.scan_usb()
         return self.monitor.attach_found()
 
     def attach_one(self):
@@ -214,7 +214,7 @@ class TestScanning(XtiTestCase):
 
     def test_found_waits_for_attach(self):
         self.plug('XTI-10-1', 5)
-        self.monitor.scan_xtis()
+        self.monitor.scan_usb()
         self.assertEqual(self.monitor.entries, [])
         self.assertEqual(len(self.monitor.attach_found()), 1)
         self.assertEqual(self.monitor.attach_found(), [])
@@ -230,7 +230,7 @@ class TestScanning(XtiTestCase):
 
     def test_xtis_claimed_before_queueing(self):
         devs = [self.plug('XTI-10-1', 5), self.plug('XTI-10-2', 6)]
-        self.monitor.scan_xtis()
+        self.monitor.scan_usb()
         self.assertEqual(self.claims, devs)
 
     def test_held_xti_skipped(self):

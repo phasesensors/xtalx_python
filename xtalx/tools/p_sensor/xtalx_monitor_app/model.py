@@ -37,12 +37,12 @@ SAMPLE_PERIOD_SECS = 0.1
 FULL_SCALE_PSI     = 10000
 
 # Real sensors.  All XtalX products share one USB vendor and product ID,
-# so is_xti() tells XTIs from the others; see there.  The bus is scanned
-# every SCAN_PERIOD_SECS.  Readers use short USB timeouts so they
+# so usb_kind() tells them apart; see there.  The bus is scanned every
+# SCAN_PERIOD_SECS.  Readers use short USB timeouts so they
 # notice a stop request promptly, and treat a sensor that sends nothing for
 # STALL_SECS as departed.
-XTI_USB_IDS        = {'idVendor': 0x0483, 'idProduct': 0xA34E}
-XTI_DEVICE_CLASS   = 0xFF
+XTALX_USB_IDS      = {'idVendor': 0x0483, 'idProduct': 0xA34E}
+XTALX_DEVICE_CLASS = 0xFF
 LEGACY_SUBCLASS    = 0x00
 XTI_SUBCLASS       = 0x0E
 XTI_PRODUCT        = 'XtalX'
@@ -96,22 +96,23 @@ def show_all_target(state):
     return state == SHOW_NONE
 
 
-def is_xti(dev):
+def usb_kind(dev):
     '''
-    Returns True if dev, a USB device with the XtalX vendor and product ID,
-    is an XTI.  All XtalX devices are vendor-specific (class 0xFF).  Current
-    firmware gives each product its own device sub-class, 0x0E for XTIs, so
-    no string needs reading.  Older firmware for several products used
-    sub-class 0x00, and only the product string ("XtalX" for an XTI) tells
-    them apart; reading it costs USB traffic, so it is read only then.
+    Returns KIND_XTI if dev, a USB device with the XtalX vendor and product
+    ID, is an XTI, else None.  All XtalX devices are vendor-specific (class
+    0xFF).  Current firmware gives each product its own device sub-class,
+    0x0E for XTIs, so no string needs reading.  Older firmware for several
+    products used sub-class 0x00, and only the product string ("XtalX" for
+    an XTI) tells them apart; reading it costs USB traffic, so it is read
+    only then.
     '''
-    if dev.bDeviceClass != XTI_DEVICE_CLASS:
-        return False
+    if dev.bDeviceClass != XTALX_DEVICE_CLASS:
+        return None
     if dev.bDeviceSubClass == XTI_SUBCLASS:
-        return True
+        return KIND_XTI
     if dev.bDeviceSubClass == LEGACY_SUBCLASS:
-        return dev.product == XTI_PRODUCT
-    return False
+        return KIND_XTI if dev.product == XTI_PRODUCT else None
+    return None
 
 
 def claim_interfaces(dev):
@@ -273,12 +274,12 @@ class XtiThread(ReaderThread):
             pass
 
 
-class XtiScanner(threading.Thread):
+class UsbScanner(threading.Thread):
     '''
-    Calls monitor.scan_xtis() every period seconds until stopped.
+    Calls monitor.scan_usb() every period seconds until stopped.
     '''
     def __init__(self, monitor, period):
-        super().__init__(name='XTI scanner')
+        super().__init__(name='USB scanner')
         self.monitor    = monitor
         self.period     = period
         self.stop_event = threading.Event()
@@ -289,7 +290,7 @@ class XtiScanner(threading.Thread):
     def run(self):
         while True:
             try:
-                self.monitor.scan_xtis(self.stop_event)
+                self.monitor.scan_usb(self.stop_event)
             except Exception:
                 traceback.print_exc()
             if self.stop_event.wait(self.period):
@@ -382,7 +383,7 @@ class Monitor:
     find_usb, make_xti, claim and dispose are the functions used to find
     candidate USB devices, open one as an XTI, claim its interfaces and
     release a USB device; tests replace them.  All methods except
-    scan_xtis() are called from one thread (the GUI's).
+    scan_usb() are called from one thread (the GUI's).
     '''
     def __init__(self, period=SAMPLE_PERIOD_SECS, seed=None,
                  full_scale_psi=FULL_SCALE_PSI, find_usb=None,
@@ -400,7 +401,7 @@ class Monitor:
         self.next_index        = 1
 
         self.find_usb = find_usb or (
-            lambda: xtalx.tools.usb.find(find_all=True, **XTI_USB_IDS))
+            lambda: xtalx.tools.usb.find(find_all=True, **XTALX_USB_IDS))
         self.make_xti = make_xti
         self.claim    = claim
         self.dispose  = dispose
@@ -409,8 +410,8 @@ class Monitor:
         # claimed maps the serial number of each XTI that is queued or being
         # read to its USB (bus, address); found holds the XTIs the scanner
         # has opened for the GUI to attach.  Both are shared with the
-        # scanner thread, under xti_lock.
-        self.xti_lock = threading.Lock()
+        # scanner thread, under usb_lock.
+        self.usb_lock = threading.Lock()
         self.claimed  = {}
         self.found    = []
 
@@ -482,10 +483,10 @@ class Monitor:
         Starts looking for XTIs every period seconds.
         '''
         assert self.scanner is None
-        self.scanner = XtiScanner(self, period)
+        self.scanner = UsbScanner(self, period)
         self.scanner.start()
 
-    def scan_xtis(self, stop_event=None):
+    def scan_usb(self, stop_event=None):
         '''
         Opens and claims every XTI on the bus that isn't already queued or
         being read, and queues it for attach_found().  Devices the monitor
@@ -501,16 +502,16 @@ class Monitor:
                 break
             addr = (dev.bus, dev.address)
             present.add(addr)
-            with self.xti_lock:
+            with self.usb_lock:
                 if addr in self.claimed.values():
                     continue
 
             try:
-                if not is_xti(dev):
+                if usb_kind(dev) is None:
                     self.dispose(dev)
                     continue
                 sn = dev.serial_number
-                with self.xti_lock:
+                with self.usb_lock:
                     if sn in self.claimed:
                         self.dispose(dev)
                         continue
@@ -526,13 +527,13 @@ class Monitor:
                 self.claim(dev)
             except Exception as e:
                 self._scan_failed(addr, e)
-                with self.xti_lock:
+                with self.usb_lock:
                     del self.claimed[sn]
                 self.dispose(dev)
                 continue
 
             self.scan_failed.discard(addr)
-            with self.xti_lock:
+            with self.usb_lock:
                 self.found.append(xti)
 
         # Forget failures at addresses that have gone, so a new device there
@@ -562,7 +563,7 @@ class Monitor:
         reconnects to its existing entry; otherwise a new entry is added.
         Returns a list of (entry, is_new) pairs.
         '''
-        with self.xti_lock:
+        with self.usb_lock:
             found, self.found = self.found, []
 
         attached = []
@@ -607,7 +608,7 @@ class Monitor:
         Lets the scanner claim a real sensor's serial number again.
         '''
         if entry.is_real:
-            with self.xti_lock:
+            with self.usb_lock:
                 self.claimed.pop(entry.name, None)
 
     # Both kinds.
@@ -680,7 +681,7 @@ class Monitor:
         for e in self.entries:
             e.thread = None
 
-        with self.xti_lock:
+        with self.usb_lock:
             found, self.found = self.found, []
             self.claimed.clear()
         for xti in found:
