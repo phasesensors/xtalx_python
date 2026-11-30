@@ -1,9 +1,10 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
 '''
-Monitors several XtalX pressure sensors at once: every XTI on the USB bus,
-claimed as it appears, and any number of simulated sensors measuring one
-simulated vessel whose pressure is set by a simulated pressure controller.
+Monitors several XtalX pressure sensors at once: every XTI on the USB bus
+and every XHTISS on a SPIA (USB-to-SPI adapter), claimed as they appear,
+and any number of simulated sensors measuring one simulated vessel whose
+pressure is set by a simulated pressure controller.
 '''
 import argparse
 import sys
@@ -26,7 +27,7 @@ UPDATE_PERIOD_MS  = 50
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, nsensors=1, seed=None, scan_xtis=True):
+    def __init__(self, nsensors=1, seed=None, scan_usb=True):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
@@ -74,7 +75,7 @@ class MainWindow(QMainWindow):
 
         for _ in range(max(nsensors, 1)):
             self._add_sensor()
-        if scan_xtis:
+        if scan_usb:
             self.monitor.start_scanning()
 
         self.timer = QTimer(self)
@@ -166,11 +167,20 @@ class MainWindow(QMainWindow):
 
     def _update_real_sensors(self):
         '''
-        Starts reading the XTIs the scanner has found and greys out the
-        ones that have departed.
+        Starts using the XTIs and SPIAs the scanner has found, shows the
+        XHTISSs the SPIAs have found, and greys out the sensors that have
+        been lost or have departed.
         '''
+        m       = self.monitor
         changed = False
-        for entry, is_new in self.monitor.attach_found():
+        found   = m.attach_found()
+        lost    = []
+        for event in m.poll_spia_events():
+            if event[0] == 'attached':
+                found.append(event[1:])
+            else:
+                lost.append(event[1])
+        for entry, is_new in found:
             if is_new:
                 self.plots.add_entry(entry)
                 self.sensors.add_entry(entry)
@@ -178,7 +188,12 @@ class MainWindow(QMainWindow):
                 self.sensors.set_connected(entry, True)
             self.statusBar().showMessage('%s connected.' % entry.name, 5000)
             changed = True
-        for entry in self.monitor.poll_departures():
+        for entry in lost:
+            self.sensors.set_connected(entry, False)
+            self.statusBar().showMessage('%s lost: %s'
+                                         % (entry.name, entry.error), 10000)
+            changed = True
+        for entry in m.poll_departures():
             self.sensors.set_connected(entry, False)
             self.statusBar().showMessage('%s departed: %s'
                                          % (entry.name, entry.error), 10000)
@@ -213,15 +228,16 @@ def main(argv=None):
                         help='Number of fake sensors to start with.')
     parser.add_argument('--seed', type=int,
                         help="Seed for the fake sensors' errors and noise.")
-    parser.add_argument('--no-xti', action='store_true',
-                        help="Don't look for XTI sensors.")
+    parser.add_argument('--no-usb', action='store_true',
+                        help="Don't look for real sensors (XTIs, and XHTISSs "
+                             "on SPIAs) on USB.")
     args, qt_args = parser.parse_known_args(argv)
 
     glotlib2.pyside6.init_backend(msaa=MSAA)
     QApplication.setApplicationName(APP_NAME)
     app = QApplication([APP_NAME] + qt_args)
     w   = MainWindow(nsensors=args.sensors, seed=args.seed,
-                     scan_xtis=not args.no_xti)
+                     scan_usb=not args.no_usb)
     try:
         w.show()
         rc = app.exec()
