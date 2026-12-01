@@ -77,7 +77,6 @@ class TestXHTISSProber(unittest.TestCase):
         self.assertIs(comms.bus, bus)
         self.assertEqual(bus.sent, [NOP])
 
-    @unittest.expectedFailure
     def test_092_comms_failure_gives_none(self):
         # Noise can make the 0.9.2 comms' startup handshake fail in many
         # ways, even with a USB error (which the next probe will see again

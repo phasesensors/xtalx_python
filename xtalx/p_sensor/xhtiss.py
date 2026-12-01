@@ -72,7 +72,16 @@ class XHTISSProber:
                          'expected: %s rsp: %s', b'\xAA\x00', rsp)
             return None
 
-        return xhtiss_092.Comms(self.bus)
+        # Starting the comms synchronizes with the sensor and tests its
+        # checksum handling, which noise can make fail in many ways.  Even a
+        # USB error can be left to the next probe, which will see it again if
+        # the SPI adapter has failed.
+        try:
+            return xhtiss_092.Comms(self.bus)
+        except Exception as e:
+            logging.info('Starting 0.9.2 comms failed: %s: %s',
+                         type(e).__name__, e)
+            return None
 
 
 class XHTISS:
