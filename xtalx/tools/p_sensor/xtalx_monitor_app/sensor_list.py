@@ -4,10 +4,11 @@
 The sidebar's list of sensors, with a "show all" checkbox above it that
 stays in view and '+'/'-' buttons below it.
 '''
-from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout,
-                               QLabel, QListWidget, QListWidgetItem, QStyle,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
+                               QHBoxLayout, QLabel, QListWidget,
+                               QListWidgetItem, QStyle, QStyledItemDelegate,
                                QStyleOptionButton, QStyleOptionViewItem,
                                QToolButton, QVBoxLayout, QWidget)
 
@@ -63,6 +64,35 @@ class ShowAllCheckBox(QCheckBox):
         return r.x() + r.width() / 2
 
 
+class QuickCheckDelegate(QStyledItemDelegate):
+    '''
+    An item delegate whose check boxes take quick clicks.  Qt delivers a
+    second click within the double-click interval (half a second on macOS)
+    as a double-click, which the standard delegate swallows, so a quick
+    second click on a check box would be lost.  This one toggles it.
+    '''
+    def editorEvent(self, event, item_model, option, index):
+        if (event.type() == QEvent.Type.MouseButtonDblClick and
+                event.button() == Qt.MouseButton.LeftButton and
+                index.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            opt = QStyleOptionViewItem(option)
+            self.initStyleOption(opt, index)
+            widget = option.widget
+            style  = widget.style() if widget else QApplication.style()
+            r = style.subElementRect(
+                QStyle.SubElement.SE_ItemViewItemCheckIndicator, opt, widget)
+            if r.contains(event.position().toPoint()):
+                state = Qt.CheckState(index.data(
+                    Qt.ItemDataRole.CheckStateRole))
+                new = (Qt.CheckState.Unchecked
+                       if state == Qt.CheckState.Checked else
+                       Qt.CheckState.Checked)
+                item_model.setData(index, new,
+                                   Qt.ItemDataRole.CheckStateRole)
+                return True
+        return super().editorEvent(event, item_model, option, index)
+
+
 class HeaderLabel(QLabel):
     '''
     The header's text, which toggles the "show all" checkbox when clicked,
@@ -106,6 +136,7 @@ class SensorListPanel(QWidget):
         layout.addWidget(self.header)
 
         self.list = QListWidget()
+        self.list.setItemDelegate(QuickCheckDelegate(self.list))
         # A fixed icon size makes _row_option() match the real rows.
         self.list.setIconSize(QSize(SWATCH_SIZE, SWATCH_SIZE))
         self.list.setSelectionMode(

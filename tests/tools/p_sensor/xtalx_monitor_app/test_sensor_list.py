@@ -62,7 +62,6 @@ class TestSensorList(unittest.TestCase):
                              QEvent.Type.MouseButtonRelease)
         self.assertEqual(self.changes, [False])
 
-    @unittest.expectedFailure
     def test_quick_clicks_toggle(self):
         # Qt delivers a second click within the double-click interval as a
         # double-click; it should still toggle, as should a third.
