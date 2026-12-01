@@ -195,6 +195,12 @@ class TestComms092Synchronize(unittest.TestCase):
                                OK_STATUS)
         self.assertEqual(bus.sent, [NOP, NOP, STICKY, NOP, STICKY])
 
+    def test_older_firmware_unsupported(self):
+        bus = ScriptedBus(EMPTY, RSP_091)
+        with self.assertRaises(xhtiss_092.UnsupportedFirmwareException):
+            unstarted_comms_092(bus)._synchronize()
+        self.assertEqual(bus.sent, [NOP, NOP])
+
     def test_gives_up_after_three_attempts(self):
         # A fourth attempt would succeed, but isn't made.
         bad_csum = RSP_092[:3] + bytes([RSP_092[3] ^ 1])

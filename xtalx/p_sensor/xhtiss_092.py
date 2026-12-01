@@ -162,6 +162,13 @@ class ChecksumTestFailedException(XtalXException):
     '''
 
 
+class UnsupportedFirmwareException(XtalXException):
+    '''
+    The sensor answered as firmware older than 0.9.2, which these comms
+    don't support.
+    '''
+
+
 class Comms:
     '''
     Communication protocol for sensor firmare 0.9.2 or later.
@@ -223,7 +230,7 @@ class Comms:
             if rsp[0] != 0xAA:
                 continue
             if rsp[1] == 0xBB:
-                raise Exception('Unsupported firmware version.')
+                raise UnsupportedFirmwareException()
             if rsp[1] != 0x00:
                 continue
             if rsp[2] != 0x34:
