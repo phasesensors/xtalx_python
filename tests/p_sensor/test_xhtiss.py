@@ -209,6 +209,45 @@ class TestComms092Synchronize(unittest.TestCase):
                 self.assertEqual(bus.responses, [RSP_092, OK_STATUS])
 
 
+class TestComms092Start(unittest.TestCase):
+    # Starting the comms synchronizes, then sends a NOP with a bad checksum,
+    # which the sensor should flag in its sticky status, then a good NOP,
+    # which should clear it.
+    NOP_BAD_CSUM = NOP[:3] + bytes([NOP[3] + 1])
+    BAD_CSUM     = b'\xAA\x02'
+    SYNCHRONIZE  = (RSP_092, OK_STATUS)
+
+    def start(self, *responses):
+        '''
+        Starts comms on a bus answering with responses, which they must use
+        up exactly; returns the comms.
+        '''
+        bus = ScriptedBus(*responses)
+        comms = xhtiss_092.Comms(bus)
+        self.assertEqual(bus.responses, [])
+        return comms
+
+    def test_starts(self):
+        comms = self.start(*self.SYNCHRONIZE, RSP_092, self.BAD_CSUM,
+                           RSP_092, OK_STATUS)
+        self.assertEqual(comms.bus.sent, [NOP, STICKY, self.NOP_BAD_CSUM,
+                                          STICKY, NOP, STICKY])
+
+    def test_checksum_test_failures(self):
+        for responses, cause in (
+                ((RSP_092, OK_STATUS), None),
+                ((RSP_092, self.BAD_CSUM, EMPTY), xhtiss_092.ProtocolError),
+                ((RSP_092, self.BAD_CSUM, RSP_092, self.BAD_CSUM), None)):
+            with self.subTest(responses=responses):
+                with self.assertRaises(
+                        xhtiss_092.ChecksumTestFailedException) as cm:
+                    self.start(*self.SYNCHRONIZE, *responses)
+                if cause is None:
+                    self.assertIsNone(cm.exception.__cause__)
+                else:
+                    self.assertIsInstance(cm.exception.__cause__, cause)
+
+
 class TestProbeBus(unittest.TestCase):
     def setUp(self):
         use_fake_comms_092(self)

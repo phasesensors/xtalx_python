@@ -171,16 +171,21 @@ class Comms:
 
         self._synchronize()
 
+        # Check that the sensor flags a command with a bad checksum, and that
+        # a good command then clears the flag.
         self.nop(corrupt_csum=1)
-        assert self._read_err() == SPIErrorCode.BAD_CSUM
+        if self._read_err() != SPIErrorCode.BAD_CSUM:
+            raise ChecksumTestFailedException('Bad checksum not flagged.')
 
         try:
             self.nop()
         except PrevCommandChecksumError:
             pass
         except Exception as exc:
-            raise Exception('Should have had a checksum error!') from exc
-        assert self._read_err() == SPIErrorCode.OK
+            raise ChecksumTestFailedException(
+                'Should have had a checksum error!') from exc
+        if self._read_err() != SPIErrorCode.OK:
+            raise ChecksumTestFailedException('Checksum error not cleared.')
 
     def _csum_transact(self, cmd, corrupt_csum=0):
         tx_csum = crc8(cmd) + corrupt_csum
