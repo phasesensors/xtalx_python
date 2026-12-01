@@ -187,6 +187,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         '''
         for p, s in self.series.pop(entry).items():
             p.remove_series(s)
+        self._refit()
 
     def set_visible(self, entry, visible):
         for s in self.series[entry].values():
@@ -194,6 +195,16 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
                 s.show()
             else:
                 s.hide()
+        self._refit()
+
+    def _refit(self):
+        '''
+        While following, fits the plots to the sensors shown now, rather than
+        at the next tick, so that the series and the bounds that fit them
+        change in the same frame.
+        '''
+        if self.following:
+            self._fit_y(self.all_plots)
 
     def append(self, entry, samples):
         '''

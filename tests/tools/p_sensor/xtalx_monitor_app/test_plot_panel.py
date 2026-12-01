@@ -43,7 +43,6 @@ class TestPlotPanel(unittest.TestCase):
         for a, e in zip(actual, expected):
             self.assertAlmostEqual(a, e, places=9)
 
-    @unittest.expectedFailure
     def test_hiding_refits_at_once(self):
         # While following, hiding a sensor fits the plots to the others in
         # the same frame, not at the next tick: the series would otherwise
