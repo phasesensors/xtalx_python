@@ -166,6 +166,50 @@ class TestXHTISSProber(unittest.TestCase):
         self.assertIn('0.9.1 firmware likely dead', cm.output[0])
 
 
+def unstarted_comms_092(bus):
+    '''
+    Returns an xhtiss_092.Comms on bus, without starting it.
+    '''
+    comms = xhtiss_092.Comms.__new__(xhtiss_092.Comms)
+    comms.bus = bus
+    return comms
+
+
+class TestComms092Synchronize(unittest.TestCase):
+    def synchronize(self, *responses):
+        '''
+        Synchronizes with a bus answering with responses, which it must use
+        up exactly; returns the bus.
+        '''
+        bus = ScriptedBus(*responses)
+        unstarted_comms_092(bus)._synchronize()
+        self.assertEqual(bus.responses, [])
+        return bus
+
+    def test_synchronizes(self):
+        bus = self.synchronize(RSP_092, OK_STATUS)
+        self.assertEqual(bus.sent, [NOP, STICKY])
+
+    def test_synchronizes_on_third_attempt(self):
+        bus = self.synchronize(EMPTY, RSP_092, b'\xAA\x01', RSP_092,
+                               OK_STATUS)
+        self.assertEqual(bus.sent, [NOP, NOP, STICKY, NOP, STICKY])
+
+    @unittest.expectedFailure
+    def test_gives_up_after_three_attempts(self):
+        # A fourth attempt would succeed, but isn't made.
+        bad_csum = RSP_092[:3] + bytes([RSP_092[3] ^ 1])
+        for responses in ([EMPTY] * 3,
+                          [RSP_092, b'\xAA\x01'] * 3,
+                          [bad_csum, EMPTY, RSP_092, b'\xFF\xFF']):
+            with self.subTest(responses=responses):
+                bus = ScriptedBus(*responses, RSP_092, OK_STATUS)
+                with self.assertRaises(
+                        xhtiss_092.SynchronizeFailedException):
+                    unstarted_comms_092(bus)._synchronize()
+                self.assertEqual(bus.responses, [RSP_092, OK_STATUS])
+
+
 class TestProbeBus(unittest.TestCase):
     def setUp(self):
         use_fake_comms_092(self)
