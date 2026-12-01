@@ -211,10 +211,11 @@ class MainWindow(QMainWindow):
     # Shutdown.
     def shutdown(self):
         '''
-        Stops the updates, then the scanner and every sensor thread.  Safe
-        to call more than once.
+        Stops the updates and the tare animation, then the scanner and every
+        sensor thread.  Safe to call more than once.
         '''
         self.timer.stop()
+        self.plots.shutdown()
         self.monitor.shutdown()
 
     def closeEvent(self, event):

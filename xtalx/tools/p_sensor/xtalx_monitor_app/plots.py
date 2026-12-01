@@ -7,14 +7,17 @@ Everything here runs in the Qt main thread; glotlib2 defers the GPU uploads
 to the next paint.
 '''
 import math
+import time
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 
 import glotlib2
 import glotlib2.pyside6
-from glotlib2 import constants
+from glotlib2 import constants, matrix
 from glotlib2.label import Label
+
+from .tare import TareAnimation, animated_shift, tare_value, view_at
 
 
 MSAA = 4
@@ -23,10 +26,14 @@ MSAA = 4
 FOLLOW_SECS = 300
 
 CROSSHAIR_COLOR = (0.5, 0.75, 0.5, 1)
+ZERO_COLOR      = (0.85, 0.85, 0.85, 1)
 READOUT_SIZE    = 36
 
 MODE_VALUES = 'values'
 MODE_FREQS  = 'freqs'
+
+# How often the tare animation updates.
+ANIMATION_FPS = 60
 
 
 class PlotSpec:
@@ -101,8 +108,19 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     Pressing V fits the vertical axis of the plot under the mouse to the
     data in the time span it shows, leaving the time span alone.
 
+    Pressing T switches taring on or off for the plot under the mouse, so
+    that, say, pressure can be tared to watch its drift while temperature
+    still shows its real values.  Tared, each series in the plot is drawn
+    shifted so that its leftmost visible point is at 0, where a faint line
+    shows where a sensor that hasn't drifted lies; panning, and following,
+    re-tare to the new left edge.  Switching is animated, each point moving
+    in a straight line on screen.  While following, each state shows its
+    data fitted vertically; otherwise the plot returns to the vertical
+    bounds it had when that state was last left, or fits its data the first
+    time.
+
     When exactly one sensor is shown, its latest values also appear in
-    large text in the corner of each plot.
+    large text in the corner of each plot, tared in a tared plot.
     '''
     mouse_data = Signal(str)
 
@@ -121,6 +139,20 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         self.following = True
         self.readout   = None
 
+        # Taring, per plot.  tares maps each plot to its TareAnimation.
+        # shifts maps each series to the vertical shift its transform
+        # applies, or None for no transform.  views maps each plot to its
+        # latest vertical bounds: those the tare animation last asked for, or
+        # the plot's own once they change.  saved_views[p][tared] holds the
+        # bounds to return to in that state, or None to fit the data.
+        # anim_views holds each plot's (untared, tared) bounds as of its
+        # latest animation frame.
+        self.tares       = {}
+        self.shifts      = {}
+        self.views       = {}
+        self.saved_views = {}
+        self.anim_views  = {}
+
         # plots[mode] is that mode's (top, bottom) pair; specs maps each
         # plot to its PlotSpec.  all_plots[0]'s time axis is shared.
         self.plots     = {}
@@ -138,14 +170,22 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
                 p.set_y_label(spec.label)
                 if mode != self.mode:
                     p.hide()
-                self.specs[p] = spec
+                self.specs[p]       = spec
+                self.tares[p]       = TareAnimation()
+                self.views[p]       = spec.y_limits
+                self.saved_views[p] = [None, None]
                 self.all_plots.append(p)
                 pair.append(p)
             self.plots[mode] = tuple(pair)
 
-        self.vlines = {p: p.add_vline(0, color=CROSSHAIR_COLOR,
-                                      visible=False)
-                       for p in self.all_plots}
+        # glotlib2 draws a plot's artists in the order they were added, so
+        # the zero lines go behind the sensors' series, added later.
+        self.zero_lines = {p: p.add_hline(0, color=ZERO_COLOR,
+                                          visible=False)
+                           for p in self.all_plots}
+        self.vlines     = {p: p.add_vline(0, color=CROSSHAIR_COLOR,
+                                          visible=False)
+                           for p in self.all_plots}
 
         # One readout per row, showing the current mode's values.  Plain
         # Labels, placed in pixels by _relayout(): a FlexLabel can't be
@@ -180,6 +220,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             field = self.specs[p].field
             s.set_x_y_data(X, [getattr(smp, field) for smp in h])
         self.set_visible(entry, entry.visible)
+        self._place_entry(entry)
 
     def remove_entry(self, entry):
         '''
@@ -187,6 +228,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         '''
         for p, s in self.series.pop(entry).items():
             p.remove_series(s)
+            self.shifts.pop(s, None)
         self._refit()
 
     def set_visible(self, entry, visible):
@@ -204,7 +246,8 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         change in the same frame.
         '''
         if self.following:
-            self._fit_y(self.all_plots)
+            self._fit_y([p for p in self.all_plots
+                         if not self.tares[p].animating])
 
     def append(self, entry, samples):
         '''
@@ -217,6 +260,10 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         for p, s in self.series[entry].items():
             field = self.specs[p].field
             s.append_x_y_data(X, [getattr(smp, field) for smp in samples])
+
+        # New data can move the tare point, e.g. when the series had none at
+        # or after the left edge.
+        self._place_entry(entry)
 
     def set_mode(self, mode):
         '''
@@ -247,18 +294,32 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             texts = ('', '')
         else:
             s     = entry.latest()
+            l     = self.all_plots[0].x_axis.min
             texts = []
             for p in self.visible_plots():
                 spec = self.specs[p]
                 v    = getattr(s, spec.field)
-                texts.append('Out of range' if math.isnan(v) else
-                             spec.fmt % v)
+                if math.isnan(v):
+                    texts.append('Out of range')
+                elif self.tares[p].tared:
+                    # The series holds the latest value, so it has a tare
+                    # value.
+                    y0 = tare_value(self.series[entry][p].vertices, l)
+                    texts.append(spec.fmt.replace('%', '%+', 1) % (v - y0))
+                else:
+                    texts.append(spec.fmt % v)
         for l, text in zip(self.readout_labels, texts):
             l.set_text(text)
 
     # Following the newest data.
     def follow(self):
+        '''
+        Follows the newest data again.  Following fits the data, so the
+        vertical bounds saved for each tare state are forgotten.
+        '''
         self.following = True
+        for saved in self.saved_views.values():
+            saved[:] = [None, None]
 
     @staticmethod
     def _follow_x_limits(t):
@@ -275,30 +336,159 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             return
         l, r = self._follow_x_limits(t)
         self.all_plots[0].set_x_lim(l, r)
-        self._fit_y(self.all_plots, l, r)
+
+        # A tare animation sets its plot's vertical bounds itself until it
+        # ends.
+        self._fit_y([p for p in self.all_plots
+                     if not self.tares[p].animating], l, r)
+
+    def _x_lim(self):
+        x_axis = self.all_plots[0].x_axis
+        return x_axis.min, x_axis.max
+
+    def _data_range(self, p, tared, l, r):
+        '''
+        Returns the (min, max) of the visible sensors' data in plot p
+        between times l and r, as drawn untared or fully tared to time l, or
+        None if there is no data there.
+        '''
+        lo = math.inf
+        hi = -math.inf
+        for series in self.series.values():
+            s = series[p]
+            if not s.visible or s.npoints() == 0:
+                continue
+            yr = y_range(s.vertices, l, r)
+            if yr is None:
+                continue
+            # Taring only shifts a series, so it shifts its range too.
+            shift = -tare_value(s.vertices, l) if tared else 0
+            lo    = min(lo, yr[0] + shift)
+            hi    = max(hi, yr[1] + shift)
+        return (lo, hi) if lo <= hi else None
+
+    def _fit(self, p, tared, l, r):
+        '''
+        Returns the vertical bounds that fit plot p's data between times l
+        and r, untared or fully tared, or None if there is no data there.
+        '''
+        yr = self._data_range(p, tared, l, r)
+        return None if yr is None else _fit_limits(*yr)
 
     def _fit_y(self, plots, l=None, r=None):
         '''
         Fits the vertical axes of plots to the visible sensors' data between
-        times l and r, by default the time span the plots show.  A plot with
-        no data there is left alone.
+        times l and r, by default the time span the plots show, as drawn in
+        the current tare state.  A plot with no data there is left alone.
         '''
         if l is None:
-            x_axis = self.all_plots[0].x_axis
-            l, r   = x_axis.min, x_axis.max
+            l, r = self._x_lim()
         for p in plots:
-            lo = math.inf
-            hi = -math.inf
-            for series in self.series.values():
-                s = series[p]
-                if not s.visible or s.npoints() == 0:
-                    continue
-                yr = y_range(s.vertices, l, r)
-                if yr is not None:
-                    lo = min(lo, yr[0])
-                    hi = max(hi, yr[1])
-            if lo <= hi:
-                p.set_y_lim(*_fit_limits(lo, hi))
+            view = self._fit(p, self.tares[p].tared, l, r)
+            if view is not None:
+                self.views[p] = view
+                p.set_y_lim(*view)
+
+    # Taring.
+    def toggle_tare(self, p):
+        '''
+        Switches taring on or off for plot p, animated.  Pressing T
+        mid-animation reverses it from wherever it got to.
+        '''
+        now     = time.monotonic()
+        leaving = self.tares[p].toggle(now)
+
+        # Leaving a state: remember the plot's vertical bounds to come back
+        # to.  The latest bounds asked for, since the plot's axes only catch
+        # up with set_y_lim() when it next draws.  While following, each
+        # state fits its data instead.
+        if leaving is not None and not self.following:
+            self.saved_views[p][leaving] = self.views[p]
+
+        # The zero line only means something once the plot is fully tared.
+        self.zero_lines[p].hide()
+        p.set_y_label(self._y_label(p))
+        self.update_readout(self.readout)
+
+        self.ctx.set_fps(ANIMATION_FPS)
+        self._animate(p, now)
+
+    def _y_label(self, p):
+        label = self.specs[p].label
+        if self.tares[p].tared:
+            return 'Tared ' + label[0].lower() + label[1:]
+        return label
+
+    def shutdown(self):
+        '''
+        Stops the tare animation's ticker.  Safe to call more than once.
+        '''
+        self.ctx.set_fps(0)
+
+    def _end_views(self, p):
+        '''
+        Returns the vertical bounds plot p shows untared and tared, as
+        (bottom, top) pairs: those saved when it last left the state, or the
+        fit to its data.
+        '''
+        l, r = self._x_lim()
+        saved = (None, None) if self.following else self.saved_views[p]
+        U = saved[0] or self._fit(p, False, l, r) or self.views[p]
+        T = saved[1] or self._fit(p, True, l, r) or U
+        return U, T
+
+    def _animate(self, p, now):
+        '''
+        Steps plot p's tare animation, moving its vertical bounds.  Moving
+        them calls handle_plot_view_moved(), which shifts the series for the
+        bounds actually shown, so the bounds and the shifts can't get out of
+        step.
+        '''
+        tare = self.tares[p]
+        tare.update(now)
+        U, T               = self._end_views(p)
+        self.anim_views[p] = (U, T)
+        self.views[p]      = view_at(tare.s, U, T)
+        p.set_y_lim(*self.views[p])
+        if not tare.animating:
+            if tare.tared:
+                self.zero_lines[p].show()
+            if not any(t.animating for t in self.tares.values()):
+                self.ctx.set_fps(0)
+
+    def _place_entry(self, entry):
+        for p, s in self.series[entry].items():
+            self._place(p, [s])
+
+    def _place(self, p, series):
+        '''
+        Sets the transforms of series, all in plot p, for the tare state
+        and, while animating, the bounds p now shows.
+        '''
+        tare = self.tares[p]
+        if tare.animating:
+            U, T = self.anim_views[p]
+            view = (p.y_axis.min, p.y_axis.max)
+
+            def shift_for(y0):
+                return animated_shift(y0, tare.s, U, T, view)
+        elif tare.s == 1:
+            def shift_for(y0):
+                return -y0
+        else:
+            shift_for = None
+
+        l = p.x_axis.min
+        for s in series:
+            shift = None
+            if shift_for is not None:
+                y0 = tare_value(s.vertices, l)
+                if y0 is not None:
+                    shift = shift_for(y0)
+            if shift != self.shifts.get(s):
+                self.shifts[s] = shift
+                s.set_transform(None if shift is None else
+                                matrix.translate(0, shift, dtype=np.float64))
 
     # Layout.
     def _relayout(self):
@@ -361,12 +551,29 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             self.vlines[p].set_x_data(fx)
             self.vlines[p].show()
         self.mouse_data.emit('Time = %.1f s    %s = %.4f'
-                             % (fx, self.specs[plot].label, fy))
+                             % (fx, self._y_label(plot), fy))
+
+    def handle_plot_view_moved(self, plot):
+        self.views[plot] = (plot.y_axis.min, plot.y_axis.max)
+        self._place(plot, [series[plot] for series in self.series.values()])
+
+    def update_geometry(self):
+        now = time.monotonic()
+        for p, tare in self.tares.items():
+            if tare.animating:
+                self._animate(p, now)
+        return False
 
     def handle_key_press(self, key):
         if key in ('f', 'F', constants.KEY_HOME):
             self.follow()
-        elif key in ('v', 'V'):
+        elif key in ('t', 'T'):
             plot = self._plot_under_mouse()
             if plot:
+                self.toggle_tare(plot)
+        elif key in ('v', 'V'):
+            # A tare animation sets its plot's vertical bounds itself until
+            # it ends.
+            plot = self._plot_under_mouse()
+            if plot and not self.tares[plot].animating:
                 self._fit_y([plot])
