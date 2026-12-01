@@ -195,7 +195,6 @@ class TestComms092Synchronize(unittest.TestCase):
                                OK_STATUS)
         self.assertEqual(bus.sent, [NOP, NOP, STICKY, NOP, STICKY])
 
-    @unittest.expectedFailure
     def test_gives_up_after_three_attempts(self):
         # A fourth attempt would succeed, but isn't made.
         bad_csum = RSP_092[:3] + bytes([RSP_092[3] ^ 1])

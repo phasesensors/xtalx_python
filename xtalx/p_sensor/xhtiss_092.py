@@ -205,10 +205,15 @@ class Comms:
             raise ProtocolError(tx_cmd, data)
         return data[1]
 
-    def _synchronize(self):
+    def _synchronize(self, attempts=3):
+        '''
+        Sends NOPs until the sensor answers one correctly with a clear sticky
+        status, raising SynchronizeFailedException if it hasn't after the
+        given number of attempts.
+        '''
         tx_cmd = b'\x34\x00\x00'
         tx_cmd = tx_cmd + bytes([crc8(tx_cmd)])
-        while True:
+        for _ in range(attempts):
             rsp = self.bus.transact(tx_cmd)
             if rsp[0] != 0xAA:
                 continue
@@ -228,6 +233,8 @@ class Comms:
                 continue
 
             return 0
+
+        raise SynchronizeFailedException()
 
     def _set_nvstore(self, addr, data):
         assert len(data) == 4
