@@ -77,6 +77,21 @@ class TestXHTISSProber(unittest.TestCase):
         self.assertIs(comms.bus, bus)
         self.assertEqual(bus.sent, [NOP])
 
+    @unittest.expectedFailure
+    def test_092_comms_failure_gives_none(self):
+        # Noise can make the 0.9.2 comms' startup handshake fail in many
+        # ways, even with a USB error (which the next probe will see again
+        # if the SPIA has gone); the probe then logs it and finds nothing.
+        for e in (xhtiss_092.ProtocolError(b'', b''),
+                  xhtiss_092.RXChecksumError(b'', b'', 0),
+                  AssertionError(), Exception('Unexpected'),
+                  usb.core.USBError('Pipe error', -9, None)):
+            with self.subTest(e=e):
+                with mock.patch.object(xhtiss_092, 'Comms', side_effect=e):
+                    with self.assertLogs(level='INFO'):
+                        comms, _ = self.probe(RSP_092, OK_STATUS)
+                self.assertIsNone(comms)
+
     def test_bad_responses_give_none(self):
         bad_csum = RSP_092[:3] + bytes([RSP_092[3] ^ 1])
         for responses in ((EMPTY,), (bytes(4),), (bad_csum,),
