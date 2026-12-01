@@ -148,6 +148,20 @@ class PrevCommandUnrecognizedError(XtalXException):
         self.err_code = err_code
 
 
+class SynchronizeFailedException(XtalXException):
+    '''
+    The sensor didn't answer a NOP correctly, with a clear sticky status, in
+    any of the attempts made to synchronize with it.
+    '''
+
+
+class ChecksumTestFailedException(XtalXException):
+    '''
+    The sensor didn't handle a command with a bad checksum, and then one
+    with a good checksum, as expected.
+    '''
+
+
 class Comms:
     '''
     Communication protocol for sensor firmare 0.9.2 or later.
