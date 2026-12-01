@@ -10,9 +10,10 @@ import usb.core
 from xtalx.p_sensor import xhtiss_091, xhtiss_092
 from xtalx.p_sensor.exception import XtalXException
 from xtalx.p_sensor.xhtiss_092 import RXChecksumError
-from xtalx.tools.p_sensor.xtalx_monitor_app import model
+from xtalx.tools.p_sensor.xtalx_monitor_app import readers
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
-    KIND_SPIA, KIND_XHTISS, Monitor, SensorStalled, usb_kind)
+    KIND_SPIA, KIND_XHTISS, Monitor, usb_kind)
+from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
 
 from .test_model import wait_for
 from .test_xti import FakeUsbDev, quiet
@@ -152,11 +153,11 @@ class FakeXhtiss:
 
 class SpiaTestCase(unittest.TestCase):
     def setUp(self):
-        patches = [mock.patch.object(model, 'VEXT_SETTLE_SECS', 0.01),
-                   mock.patch.object(model, 'SENSOR_RETRY_SECS', 0.02),
-                   mock.patch.object(model, 'POWER_CYCLE_SECS', 0.05),
-                   mock.patch.object(model, 'XHTISS_STALL_SECS', 0.3),
-                   mock.patch.object(model, 'POLL_EARLY_SECS', 0.005)]
+        patches = [mock.patch.object(readers, 'VEXT_SETTLE_SECS', 0.01),
+                   mock.patch.object(readers, 'SENSOR_RETRY_SECS', 0.02),
+                   mock.patch.object(readers, 'POWER_CYCLE_SECS', 0.05),
+                   mock.patch.object(readers, 'XHTISS_STALL_SECS', 0.3),
+                   mock.patch.object(readers, 'POLL_EARLY_SECS', 0.005)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -333,7 +334,7 @@ class TestXhtissReading(SpiaTestCase):
         SENSOR_RETRY_SECS between ordinary probes so long that only probes
         made at once can find it dead; returns its wiring.
         '''
-        p = mock.patch.object(model, 'SENSOR_RETRY_SECS', 10)
+        p = mock.patch.object(readers, 'SENSOR_RETRY_SECS', 10)
         p.start()
         self.addCleanup(p.stop)
         wiring = Wiring()
@@ -468,7 +469,7 @@ class TestSpiaDeparture(SpiaTestCase):
         # wait at once.
         wiring = Wiring(serial=None)
         self.plug_spia(wiring=wiring)
-        with mock.patch.object(model, 'SENSOR_RETRY_SECS', 10):
+        with mock.patch.object(readers, 'SENSOR_RETRY_SECS', 10):
             t = self.start_one()
             wait_for(lambda: wiring.probes)
             time.sleep(0.05)
@@ -485,7 +486,7 @@ class TestSpiaDeparture(SpiaTestCase):
         wiring = Wiring()
         wiring.dead = True
         self.plug_spia(wiring=wiring)
-        with mock.patch.object(model, 'POWER_CYCLE_SECS', 10), quiet():
+        with mock.patch.object(readers, 'POWER_CYCLE_SECS', 10), quiet():
             t = self.start_one()
             wait_for(lambda: False in t.spia.vext)
             t0 = time.monotonic()

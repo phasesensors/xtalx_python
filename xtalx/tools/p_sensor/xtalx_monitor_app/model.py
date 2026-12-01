@@ -15,15 +15,13 @@ attached to its entry (a new one, or the existing entry for its serial
 number if it was seen before) and gets a reader thread; a reader that hits
 any error marks its sensor as departed, and the next scan that finds it
 again reconnects it.  Each SPIA gets a thread of its own, which powers its
-sensor, looks for an XHTISS on it, and reads the XHTISS while it is there;
-see SpiaThread.
+sensor, looks for an XHTISS on it, and reads the XHTISS while it is there.
+The reader threads are in the readers module.
 '''
 import math
 import random
-import sys
 import threading
 import time
-import traceback
 
 import usb.core
 import usb.util
@@ -33,11 +31,11 @@ import xtalx.spi_adapter
 import xtalx.tools.usb
 from xtalx.p_sensor import make_fake_polynomials
 from xtalx.p_sensor.exception import XtalXException
-from xtalx.p_sensor.xhtiss_091 import DeadFirmwareException
-from xtalx.p_sensor.xhtiss_092 import (OpcodeMismatchError, ProtocolError,
-                                       RXChecksumError)
 from xtalx.tools.simulation import (PressureController, PressureSensor,
                                     PressureVessel)
+
+from .readers import (SensorThread, SpiaThread, UsbScanner, XtiThread,
+                      report_error)
 
 
 SAMPLE_PERIOD_SECS = 0.1
@@ -45,9 +43,7 @@ FULL_SCALE_PSI     = 10000
 
 # Real sensors.  All XtalX products share one USB vendor and product ID,
 # so usb_kind() tells them apart; see there.  The bus is scanned every
-# SCAN_PERIOD_SECS.  XTI readers use short USB timeouts so they notice a
-# stop request promptly, and treat a sensor that sends nothing for
-# STALL_SECS as departed.
+# SCAN_PERIOD_SECS.
 XTALX_USB_IDS      = {'idVendor': 0x0483, 'idProduct': 0xA34E}
 XTALX_DEVICE_CLASS = 0xFF
 LEGACY_SUBCLASS    = 0x00
@@ -55,34 +51,6 @@ XTI_SUBCLASS       = 0x0E
 SPIA_SUBCLASS      = 0x0D
 XTI_PRODUCT        = 'XtalX'
 SCAN_PERIOD_SECS   = 1
-READ_TIMEOUT_MS    = 100
-STALL_SECS         = 2
-
-# An XTI posts each measurement to its telemetry endpoint whether or not the
-# host is reading, and the endpoint has no queue to flush.  The endpoint is
-# double-buffered: while nobody reads, one buffer holds the first
-# measurement posted, which may be long out of date, and the other keeps
-# being replaced by the newest.  So a reader discards the first measurement
-# it reads; the second is current.
-STALE_READS        = 1
-
-# XHTISS sensors on SPIAs.  A sensor needs VEXT_SETTLE_SECS after its power
-# is switched on before it answers.  A SPIA with no working sensor tries
-# again every SENSOR_RETRY_SECS; one whose sensor has crashed (0.9.1
-# firmware answering '????') switches its power off for POWER_CYCLE_SECS
-# to restart it.  A sensor that gives no new reading for
-# XHTISS_STALL_SECS is lost.  An XHTISS takes a reading every sample_ms (in
-# its flash parameters, normally 250 ms); its reader sleeps until
-# POLL_EARLY_SECS before the next reading is due, then polls every
-# POLL_INTERVAL_SECS (plus the time a poll takes, about 8 ms) until it
-# arrives.
-VEXT_SETTLE_SECS   = 0.1
-SENSOR_RETRY_SECS  = 1
-POWER_CYCLE_SECS   = 5
-XHTISS_STALL_SECS  = 2
-DEFAULT_SAMPLE_MS  = 250
-POLL_EARLY_SECS    = 0.02
-POLL_INTERVAL_SECS = 0.002
 
 KIND_FAKE   = 'fake'
 KIND_XTI    = 'xti'
@@ -184,344 +152,10 @@ class Sample:
         return all(math.isnan(v) for v in values)
 
 
-class SensorStalled(Exception):
-    pass
-
-
-class Stopping(Exception):
-    '''
-    Raised inside a SPIA thread to unwind it when it has been told to stop.
-    '''
-
-
-# Errors that unplugging a sensor, or a failing one, produce.  A reader that
-# hits one reports its departure in one line; any other exception is a bug
-# and gets a traceback.
-DEPARTURE_ERRORS = (usb.core.USBError, SensorStalled)
-
-# Errors that noise on the SPI lines causes in an XHTISS transaction; the
-# reader just tries again.
-NOISE_ERRORS = (OpcodeMismatchError, RXChecksumError, ProtocolError)
-
-
-def report_error(what, e, expected):
-    '''
-    Reports an error on stderr: in one line, "what: e", if e is one of the
-    expected exception types, otherwise with a traceback.
-    '''
-    if isinstance(e, expected):
-        print('%s: %s' % (what, e), file=sys.stderr)
-    else:
-        print('%s:' % what, file=sys.stderr)
-        traceback.print_exception(e, file=sys.stderr)
-
-
 # Errors from identifying, opening or claiming a USB device that is being
 # unplugged (macOS can list one for a moment after it has gone), still
 # enumerating, or held by another program.
 SCAN_ERRORS = (usb.core.USBError, ValueError, XtalXException)
-
-
-class ReaderThread(threading.Thread):
-    '''
-    Reads a sensor until stop() is called or reading fails.  Any exception
-    from read_loop() ends the thread with error set and a gap posted to the
-    entry: the sensor has departed.  The thread is not a daemon, so it must
-    be stopped and joined before the program exits.
-    '''
-    def __init__(self, entry):
-        super().__init__(name='Sensor %s' % entry.name)
-        self.entry      = entry
-        self.stop_event = threading.Event()
-        self.error      = None
-
-    def stop(self):
-        self.stop_event.set()
-
-    def run(self):
-        try:
-            self.read_loop()
-        except Exception as e:
-            self.error = e
-            report_error('%s departed' % self.entry.name, e,
-                         DEPARTURE_ERRORS)
-            self.entry.post_gap()
-        finally:
-            self.cleanup()
-
-    def read_loop(self):
-        raise NotImplementedError
-
-    def cleanup(self):
-        pass
-
-
-class SensorThread(ReaderThread):
-    '''
-    Samples a fake sensor every period seconds.  The first sample comes after
-    a random delay of up to one period, so that sensors sample at different
-    points in each period, as independent real sensors do.  For each sample
-    it calls before_sample(), then posts the reading to the entry.
-    '''
-    def __init__(self, entry, before_sample, period, rng):
-        super().__init__(entry)
-        self.before_sample = before_sample
-        self.period        = period
-        self.phase         = rng.uniform(0, period)
-
-    def read_loop(self):
-        deadline = time.monotonic() + self.phase
-        while not self.stop_event.wait(max(0, deadline - time.monotonic())):
-            self.before_sample(self.entry)
-            self.entry.post(self.entry.sensor.read_measurement())
-
-            # Skip any periods we missed rather than sampling in a burst.
-            deadline += self.period
-            now = time.monotonic()
-            if deadline < now:
-                deadline += math.ceil((now - deadline) / self.period) * \
-                    self.period
-
-
-class XtiThread(ReaderThread):
-    '''
-    Reads an XTI's measurements as the sensor sends them, at its own update
-    rate, stamping each with the time it arrived.  Reads time out after
-    READ_TIMEOUT_MS so the thread can notice stop(); a sensor that sends
-    nothing for STALL_SECS has departed, as has one whose read fails.  The
-    USB device is released when the thread ends.
-
-    The first STALE_READS measurements read may have been posted long
-    before, so they are discarded.
-    '''
-    def __init__(self, entry, dispose):
-        super().__init__(entry)
-        self.dispose = dispose
-
-    def read_loop(self):
-        xti   = self.entry.sensor
-        last  = time.monotonic()
-        stale = STALE_READS
-        while not self.stop_event.is_set():
-            try:
-                m = xti.read_measurement(timeout=READ_TIMEOUT_MS)
-            except usb.core.USBTimeoutError as e:
-                if time.monotonic() - last >= STALL_SECS:
-                    raise SensorStalled('No measurement for %g seconds.'
-                                        % STALL_SECS) from e
-                continue
-            last = time.monotonic()
-            if stale:
-                stale -= 1
-                continue
-            self.entry.post(m, xti.time_ns_increasing())
-
-    def cleanup(self):
-        try:
-            self.dispose(self.entry.sensor.usb_dev)
-        except Exception:
-            pass
-
-
-class SpiaThread(threading.Thread):
-    '''
-    Runs one SPIA: switches on the power (VEXT) to the sensor wired to it,
-    then repeatedly looks for an XHTISS there and reads it while it lasts.
-
-    There may be no sensor, or no working one, on the SPIA's terminals: then
-    the thread probes again every SENSOR_RETRY_SECS, reporting each new kind
-    of problem once (no answer to a probe is not a problem).  It probes
-    again at once after a '????', though, until the prober decides whether
-    the sensor's (0.9.1) firmware has crashed; if it has, the thread
-    switches the sensor's power off for POWER_CYCLE_SECS and back on, which
-    may restart it, and keeps probing.  When an XHTISS is found, the thread
-    asks the GUI thread to attach it to its entry (through
-    monitor.post_spia_event()) and waits until it has.  It then reads the
-    sensor, retrying after errors caused by noise on the SPI lines.  Any
-    other error from the sensor, or no new reading for XHTISS_STALL_SECS,
-    loses the sensor: its history gets a gap, the GUI thread is told, and
-    the thread starts looking for a sensor again.
-
-    Only a USB error, from the SPIA itself, ends the thread: the SPIA has
-    departed, error is set, and its USB device is released.  stop() ends
-    the thread's waits, including those between probes, at once; only a
-    sensor operation already under way finishes first.  The longest is
-    opening an XHTISS, which reads its calibration in about half a second.
-    '''
-    def __init__(self, monitor, spia):
-        super().__init__(name='SPIA %s' % spia.serial_num)
-        self.monitor      = monitor
-        self.spia         = spia
-        self.stop_event   = threading.Event()
-        self.attached     = threading.Event()
-        self.error        = None
-        self.entry        = None
-        self.problem      = None
-        self.noise_errors = 0
-        self.last_time_ns = 0
-
-    def stop(self):
-        self.stop_event.set()
-
-    def wait(self, secs):
-        if self.stop_event.wait(secs):
-            raise Stopping()
-
-    def power_cycle(self):
-        '''
-        Switches off the sensor's power for POWER_CYCLE_SECS, then on again
-        and waits for the sensor to start.
-        '''
-        self.spia.set_vext(False)
-        self.wait(POWER_CYCLE_SECS)
-        self.spia.set_vext(True)
-        self.wait(VEXT_SETTLE_SECS)
-
-    def run(self):
-        try:
-            self.spia.set_vext(True)
-            self.wait(VEXT_SETTLE_SECS)
-            while True:
-                xhtiss = self.find_sensor()
-                self.attach(xhtiss)
-                try:
-                    self.read_sensor(xhtiss)
-                except (usb.core.USBError, Stopping):
-                    raise
-                except Exception as e:
-                    self.lose(e)
-                self.wait(SENSOR_RETRY_SECS)
-        except Stopping:
-            pass
-        except Exception as e:
-            self.error = e
-            report_error('%s departed' % self.spia.serial_num, e,
-                         DEPARTURE_ERRORS)
-            if self.entry is not None:
-                self.entry.post_gap()
-        finally:
-            try:
-                self.monitor.dispose(self.spia.usb_dev)
-            except Exception:
-                pass
-
-    def find_sensor(self):
-        '''
-        Returns an XHTISS on the SPIA's terminals, probing for one until one
-        answers and opens.
-        '''
-        prober = self.monitor.make_prober(self.spia)
-        while True:
-            dead = False
-            try:
-                comms = prober.probe()
-                if comms is not None:
-                    return self.monitor.make_xhtiss(self.spia, comms)
-            except usb.core.USBError:
-                raise
-            except Exception as e:
-                dead = isinstance(e, DeadFirmwareException)
-                problem = '%s: %s' % (type(e).__name__, e)
-                if problem != self.problem:
-                    self.problem = problem
-                    report_error('%s: no sensor' % self.spia.serial_num, e,
-                                 XtalXException)
-            if dead:
-                self.power_cycle()
-            elif prober.dead_fw_attempts:
-                self.wait(0)
-            else:
-                self.wait(SENSOR_RETRY_SECS)
-
-    def attach(self, xhtiss):
-        '''
-        Has the GUI thread attach xhtiss to its entry, and waits until it
-        has.
-        '''
-        self.problem = None
-        self.attached.clear()
-        self.monitor.post_spia_event(('attach', self, xhtiss))
-        while not self.attached.wait(0.05):
-            if self.stop_event.is_set():
-                raise Stopping()
-
-    def read_sensor(self, xhtiss):
-        '''
-        Posts each new reading of xhtiss to its entry until something goes
-        wrong.  A reading is new if it was taken (its arrival time less its
-        age) more than half a sample period after the last one; each is
-        stamped with the time it was taken.
-        '''
-        try:
-            sample_ms = xhtiss.get_flash_params()[2] or DEFAULT_SAMPLE_MS
-        except NOISE_ERRORS:
-            sample_ms = DEFAULT_SAMPLE_MS
-        period   = sample_ms / 1000
-        last_new = time.monotonic()
-        taken    = None
-        while True:
-            if time.monotonic() - last_new >= XHTISS_STALL_SECS:
-                raise SensorStalled('No new reading for %g seconds.'
-                                    % XHTISS_STALL_SECS)
-            try:
-                m = xhtiss.read_measurement()
-            except NOISE_ERRORS:
-                self.noise_errors += 1
-                self.wait(POLL_INTERVAL_SECS)
-                continue
-            now     = time.monotonic()
-            now_ns  = time.time_ns()
-            age     = m._age_ms / 1000
-            m_taken = now - age
-            if taken is not None and m_taken - taken <= period / 2:
-                self.wait(POLL_INTERVAL_SECS)
-                continue
-
-            taken    = m_taken
-            last_new = now
-            self.entry.post(m, self.stamp(now_ns - m._age_ms * 1000000))
-            self.wait(max(0, period - age - POLL_EARLY_SECS))
-
-    def stamp(self, time_ns):
-        '''
-        Returns time_ns, nudged if needed so stamps always increase.
-        '''
-        self.last_time_ns = max(time_ns, self.last_time_ns + 1)
-        return self.last_time_ns
-
-    def lose(self, e):
-        '''
-        Gives up on the current sensor after error e.
-        '''
-        entry      = self.entry
-        self.entry = None
-        entry.post_gap()
-        report_error('%s lost' % entry.name, e,
-                     (SensorStalled, XtalXException))
-        self.monitor.post_spia_event(('lost', self, entry, e))
-
-
-class UsbScanner(threading.Thread):
-    '''
-    Calls monitor.scan_usb() every period seconds until stopped.
-    '''
-    def __init__(self, monitor, period):
-        super().__init__(name='USB scanner')
-        self.monitor    = monitor
-        self.period     = period
-        self.stop_event = threading.Event()
-
-    def stop(self):
-        self.stop_event.set()
-
-    def run(self):
-        while True:
-            try:
-                self.monitor.scan_usb(self.stop_event)
-            except Exception:
-                traceback.print_exc()
-            if self.stop_event.wait(self.period):
-                return
 
 
 class SensorEntry:

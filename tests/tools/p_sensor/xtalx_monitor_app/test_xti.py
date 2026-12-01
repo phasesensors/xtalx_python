@@ -10,9 +10,9 @@ from unittest import mock
 
 import usb.core
 
-from xtalx.tools.p_sensor.xtalx_monitor_app import model
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
-    KIND_XTI, Monitor, SensorStalled)
+from xtalx.tools.p_sensor.xtalx_monitor_app import readers
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import KIND_XTI, Monitor
+from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
 
 from .test_model import wait_for
 
@@ -438,7 +438,7 @@ class TestDeparture(XtiTestCase):
         self.assertIsNot(e, self.entry)
 
     def test_timeouts_tolerated_until_stall(self):
-        with mock.patch.object(model, 'STALL_SECS', 0.3), quiet() as err:
+        with mock.patch.object(readers, 'STALL_SECS', 0.3), quiet() as err:
             self.entry.sensor.stall.set()
             time.sleep(0.15)
             self.assertEqual(self.monitor.poll_departures(), [])
@@ -458,7 +458,7 @@ class TestDeparture(XtiTestCase):
         self.assertIsInstance(self.entry.error, RuntimeError)
 
     def test_stall_recovers(self):
-        with mock.patch.object(model, 'STALL_SECS', 0.5):
+        with mock.patch.object(readers, 'STALL_SECS', 0.5):
             self.entry.sensor.stall.set()
             time.sleep(0.25)
             self.entry.sensor.stall.clear()
@@ -490,10 +490,10 @@ class TestScannerThread(XtiTestCase):
         wait_for(lambda: self.monitor.found)
 
         scanner = self.monitor.scanner
-        readers = [e.thread for e in self.monitor.entries]
+        threads = [e.thread for e in self.monitor.entries]
         self.monitor.shutdown()
         self.assertFalse(scanner.is_alive())
-        for t in readers:
+        for t in threads:
             self.assertFalse(t.is_alive())
         self.assertIsNone(self.monitor.scanner)
         self.assertEqual(self.monitor.found, [])
