@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
 from xtalx.tools.p_sensor.xtalx_monitor_app.app import (APP_NAME, MainWindow,
                                                         parse_args)
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import HISTORY_RATE_HZ
 
 from .qt_app import get_app
 
@@ -21,17 +22,20 @@ class TestParseArgs(unittest.TestCase):
         self.assertFalse(args.enable_fake_support)
         self.assertEqual(args.sensors, 1)
         self.assertIsNone(args.seed)
+        self.assertEqual(args.history, 0)
         self.assertEqual(qt_args, [])
 
     def test_fake_support(self):
         args, _ = parse_args(['--enable-fake-support', '--sensors', '3',
-                              '--seed', '7'])
+                              '--seed', '7', '--history', '65000'])
         self.assertTrue(args.enable_fake_support)
         self.assertEqual(args.sensors, 3)
         self.assertEqual(args.seed, 7)
+        self.assertEqual(args.history, 65000)
 
     def test_fake_options_need_fake_support(self):
-        for argv in (['--sensors', '3'], ['--seed', '7']):
+        for argv in (['--sensors', '3'], ['--seed', '7'],
+                     ['--history', '100']):
             with self.subTest(argv=argv):
                 stderr = io.StringIO()
                 with (contextlib.redirect_stderr(stderr),
@@ -75,6 +79,13 @@ class TestMainWindow(unittest.TestCase):
                          ['FAKE-1', 'FAKE-2'])
         self.assertIs(w.monitor.controller_entry, w.monitor.entries[0])
         self.assertEqual(w.ctl.combo.count(), 2)
+
+    def test_fake_history(self):
+        w = self.make_window(nsensors=2, fake_support=True, history_secs=10)
+        for e in w.monitor.entries:
+            self.assertEqual(len(e.history), 10 * HISTORY_RATE_HZ)
+            for s in w.plots.series[e].values():
+                self.assertEqual(s.npoints(), len(e.history))
 
 
 class TestMain(unittest.TestCase):

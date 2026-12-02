@@ -53,7 +53,7 @@ class MainWindow(QMainWindow):
     sensors, vessel and controller don't appear at all, and ctl is None.
     '''
     def __init__(self, nsensors=1, seed=None, scan_usb=True,
-                 fake_support=False):
+                 fake_support=False, history_secs=0):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
@@ -65,7 +65,7 @@ class MainWindow(QMainWindow):
         about.triggered.connect(self._about)
         self.menuBar().addMenu('&Help').addAction(about)
 
-        self.monitor = model.Monitor(seed=seed)
+        self.monitor = model.Monitor(seed=seed, history_secs=history_secs)
         self.plots   = PlotPanel()
         self.sensors = SensorListPanel(can_add=fake_support)
         self.ctl     = ControllerPanel() if fake_support else None
@@ -289,16 +289,23 @@ def parse_args(argv=None):
     parser.add_argument('--seed', type=int,
                         help="Seed for the fake sensors' errors and noise; "
                              "needs --enable-fake-support.")
+    parser.add_argument('--history', type=float, metavar='SECS',
+                        help='Start each fake sensor with SECS seconds of '
+                             'readings at %g Hz, to test the plots with a '
+                             'long recording; needs --enable-fake-support.'
+                             % model.HISTORY_RATE_HZ)
     parser.add_argument('--no-usb', action='store_true',
                         help="Don't look for real sensors (XTIs, and XHTISSs "
                              "on SPIAs) on USB.")
     args, qt_args = parser.parse_known_args(argv)
     if not args.enable_fake_support:
-        for name in ('sensors', 'seed'):
+        for name in ('sensors', 'seed', 'history'):
             if getattr(args, name) is not None:
                 parser.error('--%s needs --enable-fake-support' % name)
     if args.sensors is None:
         args.sensors = 1
+    if args.history is None:
+        args.history = 0
     return args, qt_args
 
 
@@ -320,7 +327,8 @@ def main(argv=None):
     app.setWindowIcon(QIcon(ICON_PNG))
     w   = MainWindow(nsensors=args.sensors, seed=args.seed,
                      scan_usb=not args.no_usb,
-                     fake_support=args.enable_fake_support)
+                     fake_support=args.enable_fake_support,
+                     history_secs=args.history)
     try:
         w.show()
         rc = app.exec()
