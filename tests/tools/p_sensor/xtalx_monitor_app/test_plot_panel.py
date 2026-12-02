@@ -118,3 +118,19 @@ class TestPlotPanel(unittest.TestCase):
         self.pp.update_readout(self.a)
         self.assertEqual([l.text for l in self.pp.readout_labels],
                          ['+0.0900 PSI', '22.0090 °C'])
+
+    @unittest.expectedFailure
+    def test_toggle_after_time_is_up_saves_end_view(self):
+        # Not following, so each tare state returns to the bounds it was
+        # left with.  T pressed once the animation's time is up, but before
+        # its last frame has run, leaves the fully tared state: it should
+        # save the tared bounds, not those of the last frame drawn,
+        # halfway through.
+        self.pp.following = False
+        with mock.patch('time.monotonic', return_value=100):
+            self.pp.toggle_tare(self.top)
+        self.pp._animate(self.top, 100 + TARE_SECS / 2)
+        tared = self.pp.anim_views[self.top][1]
+        with mock.patch('time.monotonic', return_value=100 + TARE_SECS * 2):
+            self.pp.toggle_tare(self.top)
+        self.assertView(self.pp.saved_views[self.top][True], tared)
