@@ -102,7 +102,6 @@ class TestBuild(unittest.TestCase):
             self.assertTrue(os.path.getsize(
                 os.path.join(contents, 'Resources', 'AppIcon.icns')))
 
-    @unittest.expectedFailure
     def test_prefers_arm64(self):
         # A bundle whose executable is a script has no architectures of its
         # own, so LaunchServices runs it as Intel code: under Rosetta, or

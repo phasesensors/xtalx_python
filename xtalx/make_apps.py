@@ -143,6 +143,10 @@ def build_app(spec, out, python):
             'CFBundleShortVersionString': vers,
             'CFBundleVersion':            vers,
             'NSHighResolutionCapable':    True,
+            # The executable is a script, with no architectures of its own,
+            # so LaunchServices would run it as Intel code: under Rosetta,
+            # taking Python with it, or not at all without Rosetta.
+            'LSArchitecturePriority':     ['arm64', 'x86_64'],
         }, f)
 
     exe = os.path.join(contents, 'MacOS', spec.exec_name)
