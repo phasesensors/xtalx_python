@@ -2,9 +2,12 @@
 # All rights reserved.
 '''
 Monitors several XtalX pressure sensors at once: every XTI on the USB bus
-and every XHTISS on a SPIA (USB-to-SPI adapter), claimed as they appear,
-and any number of simulated sensors measuring one simulated vessel whose
-pressure is set by a simulated pressure controller.
+and every XHTISS on a SPIA (USB-to-SPI adapter), claimed as they appear.
+
+For testing, --enable-fake-support adds any number of simulated sensors
+measuring one simulated vessel whose pressure is set by a simulated
+pressure controller, with a '+' button to add sensors and a panel to
+control the pressure.
 '''
 import argparse
 import sys
@@ -27,15 +30,22 @@ UPDATE_PERIOD_MS  = 50
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, nsensors=1, seed=None, scan_usb=True):
+    '''
+    The monitor's window.  With fake_support, it starts with nsensors fake
+    sensors (at least one, for the controller), seeded with seed, and shows
+    the '+' button and the controller's panel; without it, the fake
+    sensors, vessel and controller don't appear at all, and ctl is None.
+    '''
+    def __init__(self, nsensors=1, seed=None, scan_usb=True,
+                 fake_support=False):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
 
         self.monitor = model.Monitor(seed=seed)
         self.plots   = PlotPanel()
-        self.sensors = SensorListPanel()
-        self.ctl     = ControllerPanel()
+        self.sensors = SensorListPanel(can_add=fake_support)
+        self.ctl     = ControllerPanel() if fake_support else None
 
         # Sidebar: the view selector above the sensor list.
         sidebar = QWidget()
@@ -62,7 +72,8 @@ class MainWindow(QMainWindow):
         cl      = QVBoxLayout(central)
         cl.setContentsMargins(0, 0, 0, 0)
         cl.addWidget(splitter, 1)
-        cl.addWidget(self.ctl)
+        if self.ctl is not None:
+            cl.addWidget(self.ctl)
         self.setCentralWidget(central)
 
         self.plots.mouse_data.connect(self.statusBar().showMessage)
@@ -70,11 +81,11 @@ class MainWindow(QMainWindow):
         self.sensors.selection_changed.connect(self._update_buttons)
         self.sensors.plus_clicked.connect(self._plus)
         self.sensors.minus_clicked.connect(self._minus)
-        self.ctl.sensor_chosen.connect(self._controller_sensor_chosen)
-        self.ctl.setpoint_changed.connect(self._setpoint_changed)
-
-        for _ in range(max(nsensors, 1)):
-            self._add_sensor()
+        if self.ctl is not None:
+            self.ctl.sensor_chosen.connect(self._controller_sensor_chosen)
+            self.ctl.setpoint_changed.connect(self._setpoint_changed)
+            for _ in range(max(nsensors, 1)):
+                self._add_sensor()
         if scan_usb:
             self.monitor.start_scanning()
 
@@ -91,9 +102,10 @@ class MainWindow(QMainWindow):
 
     def _sensors_changed(self):
         m = self.monitor
-        self.ctl.set_entries(
-            [e for e in m.entries if e.connected and not e.is_real],
-            m.controller_entry)
+        if self.ctl is not None:
+            self.ctl.set_entries(
+                [e for e in m.entries if e.connected and not e.is_real],
+                m.controller_entry)
         self._update_buttons()
         self._update_readout()
 
@@ -223,22 +235,43 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
-def main(argv=None):
+def parse_args(argv=None):
+    '''
+    Returns the parsed arguments and the ones left for Qt.
+    '''
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sensors', type=int, default=1,
-                        help='Number of fake sensors to start with.')
+    parser.add_argument('--enable-fake-support', action='store_true',
+                        help='Show simulated sensors, measuring a simulated '
+                             'vessel whose pressure a simulated controller '
+                             'sets, for testing.')
+    parser.add_argument('--sensors', type=int,
+                        help='Number of fake sensors to start with '
+                             '(default 1); needs --enable-fake-support.')
     parser.add_argument('--seed', type=int,
-                        help="Seed for the fake sensors' errors and noise.")
+                        help="Seed for the fake sensors' errors and noise; "
+                             "needs --enable-fake-support.")
     parser.add_argument('--no-usb', action='store_true',
                         help="Don't look for real sensors (XTIs, and XHTISSs "
                              "on SPIAs) on USB.")
     args, qt_args = parser.parse_known_args(argv)
+    if not args.enable_fake_support:
+        for name in ('sensors', 'seed'):
+            if getattr(args, name) is not None:
+                parser.error('--%s needs --enable-fake-support' % name)
+    if args.sensors is None:
+        args.sensors = 1
+    return args, qt_args
+
+
+def main(argv=None):
+    args, qt_args = parse_args(argv)
 
     glotlib2.pyside6.init_backend(msaa=MSAA)
     QApplication.setApplicationName(APP_NAME)
     app = QApplication([APP_NAME] + qt_args)
     w   = MainWindow(nsensors=args.sensors, seed=args.seed,
-                     scan_usb=not args.no_usb)
+                     scan_usb=not args.no_usb,
+                     fake_support=args.enable_fake_support)
     try:
         w.show()
         rc = app.exec()

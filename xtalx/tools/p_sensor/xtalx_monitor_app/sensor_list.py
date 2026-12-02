@@ -108,12 +108,16 @@ class HeaderLabel(QLabel):
 
 
 class SensorListPanel(QWidget):
+    '''
+    The list of sensors, with a "show all" checkbox above it and buttons
+    below it: '-', and '+' unless can_add is False.
+    '''
     visibility_changed = Signal(object, bool)
     selection_changed  = Signal()
     plus_clicked       = Signal()
     minus_clicked      = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, can_add=True):
         super().__init__(parent)
         self.items = {}
 
@@ -148,13 +152,15 @@ class SensorListPanel(QWidget):
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 4, 0, 0)
         buttons.setSpacing(2)
-        self.plus  = QToolButton()
-        self.plus.setText('+')
-        self.plus.clicked.connect(self.plus_clicked)
+        self.plus = None
+        if can_add:
+            self.plus = QToolButton()
+            self.plus.setText('+')
+            self.plus.clicked.connect(self.plus_clicked)
+            buttons.addWidget(self.plus)
         self.minus = QToolButton()
         self.minus.setText('−')
         self.minus.clicked.connect(self.minus_clicked)
-        buttons.addWidget(self.plus)
         buttons.addWidget(self.minus)
         buttons.addStretch(1)
         layout.addLayout(buttons)
@@ -263,9 +269,11 @@ class SensorListPanel(QWidget):
 
     def set_button_tips(self, plus_tip, minus_tip):
         '''
-        Sets the buttons' tooltips; a None minus_tip disables '-'.
+        Sets the buttons' tooltips; a None minus_tip disables '-'.  plus_tip
+        is ignored if there is no '+'.
         '''
-        self.plus.setToolTip(plus_tip)
+        if self.plus is not None:
+            self.plus.setToolTip(plus_tip)
         self.minus.setEnabled(minus_tip is not None)
         self.minus.setToolTip(minus_tip or '')
 
