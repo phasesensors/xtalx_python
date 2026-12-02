@@ -102,6 +102,22 @@ class TestBuild(unittest.TestCase):
             self.assertTrue(os.path.getsize(
                 os.path.join(contents, 'Resources', 'AppIcon.icns')))
 
+    @unittest.expectedFailure
+    def test_prefers_arm64(self):
+        # A bundle whose executable is a script has no architectures of its
+        # own, so LaunchServices runs it as Intel code: under Rosetta, or
+        # not at all on a Mac without Rosetta.  The launcher must ask for
+        # arm64 first.
+        with tempfile.TemporaryDirectory() as out:
+            with contextlib.redirect_stdout(io.StringIO()):
+                make_apps.main(['--out', out])
+            plist = os.path.join(out, 'XtalX Monitor.app', 'Contents',
+                                 'Info.plist')
+            with open(plist, 'rb') as f:
+                info = plistlib.load(f)
+            self.assertEqual(info.get('LSArchitecturePriority'),
+                             ['arm64', 'x86_64'])
+
     def test_replaces_older_app(self):
         with tempfile.TemporaryDirectory() as out:
             stale = os.path.join(out, 'XtalX Monitor.app', 'stale')
