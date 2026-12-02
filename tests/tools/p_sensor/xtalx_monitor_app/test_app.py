@@ -3,11 +3,14 @@
 import contextlib
 import io
 import unittest
+from unittest import mock
 
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
-from xtalx.tools.p_sensor.xtalx_monitor_app.app import MainWindow, parse_args
+from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
+from xtalx.tools.p_sensor.xtalx_monitor_app.app import (APP_NAME, MainWindow,
+                                                        parse_args)
 
 from .qt_app import get_app
 
@@ -72,3 +75,33 @@ class TestMainWindow(unittest.TestCase):
                          ['FAKE-1', 'FAKE-2'])
         self.assertIs(w.monitor.controller_entry, w.monitor.entries[0])
         self.assertEqual(w.ctl.combo.count(), 2)
+
+
+class TestMain(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_names_bundle_first(self):
+        # A framework-build Python (such as python.org's) runs from its own
+        # Python.app, so macOS would name the app "Python" unless main()
+        # renames the bundle before the QApplication is created.
+        calls = mock.Mock()
+        patches = (
+            mock.patch('xtalx.macos.set_bundle_name',
+                       calls.set_bundle_name),
+            mock.patch.object(app_module, 'QApplication',
+                              calls.QApplication),
+            mock.patch.object(app_module, 'MainWindow', calls.MainWindow),
+            mock.patch.object(app_module, 'QIcon'),
+            mock.patch('glotlib2.pyside6.init_backend'),
+        )
+        calls.QApplication.return_value.exec.return_value = 0
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            self.assertEqual(app_module.main([]), 0)
+
+        names = [c[0] for c in calls.mock_calls]
+        self.assertIn('set_bundle_name', names)
+        self.assertEqual(calls.set_bundle_name.call_args,
+                         mock.call(APP_NAME))
+        self.assertLess(names.index('set_bundle_name'),
+                        names.index('QApplication'))
