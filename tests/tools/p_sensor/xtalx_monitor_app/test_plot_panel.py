@@ -57,7 +57,6 @@ class TestPlotPanel(unittest.TestCase):
             self.pp.set_visible(self.b, True)
             self.assertView(set_y_lim.call_args.args, _fit_limits(10, 20.09))
 
-    @unittest.expectedFailure
     def test_unchanged_readout_does_not_redraw(self):
         # The readout is refreshed at every update, 20 times a second; with
         # no new data, that mustn't redraw every series.

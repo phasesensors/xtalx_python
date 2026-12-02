@@ -308,8 +308,10 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
                     texts.append(spec.fmt.replace('%', '%+', 1) % (v - y0))
                 else:
                     texts.append(spec.fmt % v)
+        # Setting a label's text redraws everything, even if it's the same.
         for l, text in zip(self.readout_labels, texts):
-            l.set_text(text)
+            if l.text != text:
+                l.set_text(text)
 
     # Following the newest data.
     def follow(self):
