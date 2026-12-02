@@ -72,3 +72,28 @@ class TestSensorList(unittest.TestCase):
         self.assertEqual(self.changes, [False, True])
         self.click_check_box(P, R)
         self.assertEqual(self.changes, [False, True, False])
+
+
+class TestHeader(unittest.TestCase):
+    def setUp(self):
+        self.app   = get_app()
+        self.panel = SensorListPanel()
+        self.panel.resize(240, 400)
+        # Laid out as if shown, without appearing.
+        self.panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        self.panel.show()
+        self.addCleanup(self.panel.deleteLater)
+        self.addCleanup(self.panel.close)
+
+    def header(self):
+        self.app.processEvents()
+        return (self.panel.show_all.geometry().getRect(),
+                self.panel.header_label.geometry().getRect())
+
+    @unittest.expectedFailure
+    def test_aligned_before_any_sensor(self):
+        # With no sensors yet, the header is placed as it will be once the
+        # first one is listed.
+        empty = self.header()
+        self.panel.add_entry(Entry('XTI-1'))
+        self.assertEqual(self.header(), empty)
