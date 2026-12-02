@@ -109,3 +109,18 @@ class TestBuild(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 make_apps.main(['--out', out])
             self.assertFalse(os.path.exists(stale))
+
+
+class TestDefaultPython(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_venv_interpreter_kept(self):
+        # A venv's python is a link to the base interpreter; resolving it
+        # would run the app outside the venv, so the default is the path
+        # it was run as.
+        with tempfile.TemporaryDirectory() as venv:
+            os.mkdir(os.path.join(venv, 'bin'))
+            python = os.path.join(venv, 'bin', 'python')
+            os.symlink(os.path.realpath(sys.executable), python)
+            with mock.patch('sys.executable', python):
+                args = make_apps.parse_args('test', [])
+            self.assertEqual(args.python, python)
