@@ -57,6 +57,15 @@ class TestPlotPanel(unittest.TestCase):
             self.pp.set_visible(self.b, True)
             self.assertView(set_y_lim.call_args.args, _fit_limits(10, 20.09))
 
+    @unittest.expectedFailure
+    def test_unchanged_readout_does_not_redraw(self):
+        # The readout is refreshed at every update, 20 times a second; with
+        # no new data, that mustn't redraw every series.
+        self.pp.update_readout(self.a)
+        with mock.patch.object(self.pp.ctx, 'mark_dirty') as mark_dirty:
+            self.pp.update_readout(self.a)
+            mark_dirty.assert_not_called()
+
     def tare(self, p):
         '''
         Tares or untares plot p and runs its animation to the end.
