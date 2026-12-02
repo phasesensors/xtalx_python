@@ -1,15 +1,24 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
 '''
-Draws the XtalX Monitor icon: a rounded dark teal square with three sensor
-traces that start together at a tare point on the left and drift apart, as
-tared sensors do.
+Draws the XtalX Monitor icon, in one of two designs:
 
-    python3 -m xtalx.tools.p_sensor.xtalx_monitor_app.make_icon
+  - plots (the default): two stacked plots, as in the monitor's window, a
+    pressure trace stepping up to a new setpoint above a temperature trace
+    making a slow wave, on a dark orange background;
+  - drift: three sensor traces starting together at a tare point and
+    drifting apart, as tared sensors do, on a dark teal background.
 
-rewrites resources/icon.png (1024 x 1024) next to this module.  The icon is
-committed, so this only needs to run when the drawing changes.
+Each of our apps' icons has its own background colour, as dark as the
+XtalX Crystal Sweeper's blue, so they're easy to tell apart.
+
+    python3 -m xtalx.tools.p_sensor.xtalx_monitor_app.make_icon \\
+        [--design plots|drift] [--color NAME] [--out PNG]
+
+rewrites resources/icon.png (1024 x 1024) next to this module by default.
+The icon is committed, so this only needs to run when the drawing changes.
 '''
+import argparse
 import os
 import sys
 
@@ -21,14 +30,28 @@ from PySide6.QtGui import (QBrush, QColor, QGuiApplication, QImage,
 SIZE     = 1024
 ICON_PNG = os.path.join(os.path.dirname(__file__), 'resources', 'icon.png')
 
-# Matched in brightness to the XtalX Crystal Sweeper icon's blue gradient
-# (#2f7fd6 -> #123c78): relative luminance about 0.21 at the top left and
-# 0.047 at the bottom right.
-TOP_LEFT     = '#168e70'
-BOTTOM_RIGHT = '#0a463a'
+# Background gradients, top left to bottom right.  Each matches the XtalX
+# Crystal Sweeper icon's blue (#2f7fd6 -> #123c78) in relative luminance:
+# about 0.21 at the top left and 0.047 at the bottom right.
+COLORS = {
+    'orange': ('#d05a24', '#6e220c'),
+    'red':    ('#dc4640', '#6e181e'),
+    'teal':   ('#168e70', '#0a463a'),
+}
 
-# Trace colours, back to front.
-BACK_TO_FRONT = ('#7fc9b6', '#c2e8dd', '#ffffff')
+# Each design's default background, and the drift design's trace colours,
+# back to front: opaque tints of its background, so they don't brighten
+# where they cross.
+DESIGN_COLORS = {'plots': 'orange', 'drift': 'teal'}
+DRIFT_TRACES  = ('#7fc9b6', '#c2e8dd', '#ffffff')
+
+# The macOS icon grid: an 824 px body centred in 1024, with a ~185 px
+# corner radius.
+BODY   = QRectF(100, 100, 824, 824)
+RADIUS = 185
+
+GRID_PEN = (255, 255, 255, 34)
+ZERO_PEN = (255, 255, 255, 80)
 
 
 def smooth(y, n):
@@ -41,7 +64,110 @@ def smooth(y, n):
     return np.convolve(pad, k, mode='same')[n:-n]
 
 
-def traces(npts=600):
+def luminance(color):
+    '''
+    Returns a colour's relative luminance (WCAG), from 0 to 1.
+    '''
+    c = QColor(color)
+    lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+           for v in (c.redF(), c.greenF(), c.blueF())]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def path_through(points):
+    path = QPainterPath()
+    path.moveTo(points[0])
+    for pt in points[1:]:
+        path.lineTo(pt)
+    return path
+
+
+def trace_pen(color, width):
+    pen = QPen(QColor(color), width)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    return pen
+
+
+def grid_line(p, y, rgba):
+    p.setPen(QPen(QColor(*rgba), 6))
+    p.drawLine(QPointF(BODY.left() + 90, y), QPointF(BODY.right() - 90, y))
+
+
+def draw_body(p, color):
+    top_left, bottom_right = COLORS[color]
+    grad = QLinearGradient(BODY.topLeft(), BODY.bottomRight())
+    grad.setColorAt(0.0, QColor(top_left))
+    grad.setColorAt(1.0, QColor(bottom_right))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(grad))
+    p.drawRoundedRect(BODY, RADIUS, RADIUS)
+
+
+def pressure_trace(x):
+    '''
+    A pressure stepping up to a new setpoint and settling with a slight
+    overshoot, from 0 to 1.
+    '''
+    t    = np.clip((x - 0.36) / 0.07, 0, None)
+    rise = 1 - np.exp(-t) * (np.cos(0.9 * t) + np.sin(0.9 * t) / 0.9)
+    return rise / rise.max()
+
+
+def temperature_wave(x):
+    '''
+    A temperature making a slow wave around the middle of its plot, from
+    0.2 to 0.8 of its height.
+    '''
+    return 0.5 + 0.3 * np.sin(2 * np.pi * (0.95 * x + 0.05))
+
+
+def plot_panes():
+    '''
+    Returns the two stacked plots' frames, top first.
+    '''
+    margin = 105
+    gap    = 56
+    mid    = BODY.center().y()
+    return (QRectF(QPointF(BODY.left() + margin, BODY.top() + margin),
+                   QPointF(BODY.right() - margin, mid - gap / 2)),
+            QRectF(QPointF(BODY.left() + margin, mid + gap / 2),
+                   QPointF(BODY.right() - margin, BODY.bottom() - margin)))
+
+
+def trace_rect(pane):
+    '''
+    Returns the area of a plot that its trace spans.
+    '''
+    return pane.adjusted(62, 62, -62, -62)
+
+
+def draw_plots(p):
+    '''
+    Two stacked plots, one trace each, as in the monitor's window.
+    '''
+    panes = plot_panes()
+
+    # Each plot is a faint panel with a grid line across its middle.
+    for pane in panes:
+        p.setPen(QPen(QColor(255, 255, 255, 60), 6))
+        p.setBrush(QColor(255, 255, 255, 22))
+        p.drawRoundedRect(pane, 44, 44)
+        p.setPen(QPen(QColor(*GRID_PEN), 6))
+        p.drawLine(QPointF(pane.left() + 40, pane.center().y()),
+                   QPointF(pane.right() - 40, pane.center().y()))
+
+    x = np.linspace(0, 1, 600)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(trace_pen('white', 28))
+    for pane, y in zip(panes, (pressure_trace(x), temperature_wave(x))):
+        r = trace_rect(pane)
+        p.drawPath(path_through(
+            [QPointF(r.left() + xi * r.width(), r.bottom() - yi * r.height())
+             for xi, yi in zip(x, y)]))
+
+
+def drift_traces(npts=600):
     '''
     Three traces over x in [0, 1], all 0 at x = 0: a drift (rising, flat
     and falling) plus a gentle wander, as tared sensors drift apart.
@@ -53,74 +179,73 @@ def traces(npts=600):
         walk = smooth(np.cumsum(rng.normal(size=npts)), 160)
         walk = walk - walk[0]
         walk *= 0.07 / max(np.abs(walk).max(), 1e-9)
-        y = slope * x ** 1.2 + walk * x
-        out.append(y)
+        out.append(slope * x ** 1.2 + walk * x)
     return x, out
 
 
-def draw():
+def draw_drift(p):
     '''
-    Returns the icon as a SIZE x SIZE QImage.  Needs a QGuiApplication.
+    Three traces fanning out from a shared tare point on a zero line.
     '''
-    img = QImage(SIZE, SIZE, QImage.Format.Format_ARGB32_Premultiplied)
-    img.fill(Qt.GlobalColor.transparent)
-    p = QPainter(img)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-    # macOS icon grid: ~824 px body centred in 1024, ~185 px corner radius.
-    body = QRectF(100, 100, 824, 824)
-    grad = QLinearGradient(body.topLeft(), body.bottomRight())
-    grad.setColorAt(0.0, QColor(TOP_LEFT))
-    grad.setColorAt(1.0, QColor(BOTTOM_RIGHT))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QBrush(grad))
-    p.drawRoundedRect(body, 185, 185)
-
-    left, right = body.left() + 120, body.right() - 110
-    top, bottom = body.top() + 150, body.bottom() - 150
+    left, right = BODY.left() + 120, BODY.right() - 110
+    top, bottom = BODY.top() + 150, BODY.bottom() - 150
     mid = (top + bottom) / 2
 
-    # Faint grid, with the zero line a little stronger.
-    p.setPen(QPen(QColor(255, 255, 255, 34), 6))
     for y in (top, bottom, (top + mid) / 2, (mid + bottom) / 2):
-        p.drawLine(QPointF(body.left() + 90, y),
-                   QPointF(body.right() - 90, y))
-    p.setPen(QPen(QColor(255, 255, 255, 80), 6))
-    p.drawLine(QPointF(body.left() + 90, mid), QPointF(body.right() - 90, mid))
+        grid_line(p, y, GRID_PEN)
+    grid_line(p, mid, ZERO_PEN)
 
-    x, ys = traces()
-    span = max(np.abs(y).max() for y in ys)
-    half = (bottom - top) / 2
-    # Back to front, so the brightest trace is on top.  The dimmer ones are
-    # opaque tints of the background, so they don't brighten where they
-    # cross.
-    for y, color in zip(reversed(ys), BACK_TO_FRONT):
-        path = QPainterPath()
-        for i, (xi, yi) in enumerate(zip(x, y)):
-            pt = QPointF(left + xi * (right - left), mid - yi / span * half)
-            if i == 0:
-                path.moveTo(pt)
-            else:
-                path.lineTo(pt)
-        pen = QPen(QColor(color), 30)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(path)
+    x, ys = drift_traces()
+    scale = (bottom - top) / 2 / max(np.abs(y).max() for y in ys)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    # Back to front, so the brightest trace is on top.
+    for y, color in zip(reversed(ys), DRIFT_TRACES):
+        p.setPen(trace_pen(color, 30))
+        p.drawPath(path_through(
+            [QPointF(left + xi * (right - left), mid - yi * scale)
+             for xi, yi in zip(x, y)]))
 
     # The tare point the traces share.
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor('white'))
     p.drawEllipse(QPointF(left, mid), 30, 30)
+
+
+DESIGNS = ('drift', 'plots')
+
+
+def draw(design='plots', color=None):
+    '''
+    Returns the icon as a SIZE x SIZE QImage, in design, on the background
+    color (by default the design's own).  Needs a QGuiApplication.
+    '''
+    img = QImage(SIZE, SIZE, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    draw_body(p, color or DESIGN_COLORS[design])
+    if design == 'plots':
+        draw_plots(p)
+    else:
+        draw_drift(p)
     p.end()
     return img
 
 
 def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--design', choices=DESIGNS, default='plots')
+    parser.add_argument('--color', choices=sorted(COLORS),
+                        help="Background colour (default: the design's).")
+    parser.add_argument('--out', default=ICON_PNG,
+                        help='PNG to write (default: the app icon).')
+    args = parser.parse_args()
+
     QGuiApplication(sys.argv[:1])
-    draw().save(ICON_PNG)
-    print('wrote', ICON_PNG)
+    draw(args.design, args.color).save(args.out)
+    print('wrote', args.out)
 
 
 if __name__ == '__main__':
