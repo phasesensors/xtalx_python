@@ -78,7 +78,6 @@ class TestMainWindow(unittest.TestCase):
 
 
 class TestMain(unittest.TestCase):
-    @unittest.expectedFailure
     def test_names_bundle_first(self):
         # A framework-build Python (such as python.org's) runs from its own
         # Python.app, so macOS would name the app "Python" unless main()

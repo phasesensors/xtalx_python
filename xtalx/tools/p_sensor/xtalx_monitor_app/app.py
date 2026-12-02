@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout,
 
 import glotlib2.pyside6
 
+from xtalx import macos
+
 from . import model
 from .controller_panel import ControllerPanel
 from .make_icon import ICON_PNG
@@ -308,6 +310,9 @@ def main(argv=None):
     # Quit XtalX Monitor"); Qt otherwise takes it from argv[0].  The bold
     # menu-bar title and the Command-Tab name come from the launcher .app
     # (make_app.py); started from a terminal, they show the interpreter's.
+    # A framework-build Python (python.org's) runs from its own Python.app,
+    # whose name would win in the menu bar, so rename that first.
+    macos.set_bundle_name(APP_NAME)
     QApplication.setApplicationName(APP_NAME)
     QApplication.setApplicationVersion(version())
     app = QApplication([APP_NAME] + qt_args)
