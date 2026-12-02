@@ -4,8 +4,10 @@
 Draws the XtalX Monitor icon, in one of two designs:
 
   - plots (the default): two stacked plots, as in the monitor's window, a
-    pressure trace stepping up to a new setpoint above a temperature trace
-    making a slow wave, on a dark orange background;
+    pressure trace stepping up to a new setpoint above a temperature trace,
+    on a dark orange background.  The temperature either wanders a little
+    while rising slightly (the default) or makes a slow wave, as when a
+    temperature controller settles;
   - drift: three sensor traces starting together at a tare point and
     drifting apart, as tared sensors do, on a dark teal background.
 
@@ -13,7 +15,8 @@ Each of our apps' icons has its own background colour, as dark as the
 XtalX Crystal Sweeper's blue, so they're easy to tell apart.
 
     python3 -m xtalx.tools.p_sensor.xtalx_monitor_app.make_icon \\
-        [--design plots|drift] [--color NAME] [--out PNG]
+        [--design plots|drift] [--temperature wander|wave] [--color NAME]
+        [--out PNG]
 
 rewrites resources/icon.png (1024 x 1024) next to this module by default.
 The icon is committed, so this only needs to run when the drawing changes.
@@ -122,6 +125,21 @@ def temperature_wave(x):
     return 0.5 + 0.3 * np.sin(2 * np.pi * (0.95 * x + 0.05))
 
 
+def temperature_wander(x):
+    '''
+    A temperature wandering a little while rising slightly, as a fraction of
+    its plot's height: the drift design's middle trace, plus a rise from 0
+    at the left to half that trace's span at the right.  It is drawn at the
+    drift design's scale, so it wanders as little as it does there.
+    '''
+    _, ys = drift_traces(len(x))
+    y = ys[1] + x * np.ptp(ys[1]) / 2
+    return y * drift_scale() / temperature_pane_height()
+
+
+TEMPERATURES = {'wander': temperature_wander, 'wave': temperature_wave}
+
+
 def plot_panes():
     '''
     Returns the two stacked plots' frames, top first.
@@ -142,7 +160,11 @@ def trace_rect(pane):
     return pane.adjusted(62, 62, -62, -62)
 
 
-def draw_plots(p):
+def temperature_pane_height():
+    return trace_rect(plot_panes()[1]).height()
+
+
+def draw_plots(p, temperature='wander'):
     '''
     Two stacked plots, one trace each, as in the monitor's window.
     '''
@@ -160,7 +182,11 @@ def draw_plots(p):
     x = np.linspace(0, 1, 600)
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(trace_pen('white', 28))
-    for pane, y in zip(panes, (pressure_trace(x), temperature_wave(x))):
+    temp = TEMPERATURES[temperature](x)
+    if temperature == 'wander':
+        # Centred in its plot.
+        temp = temp + 0.5 - (temp.min() + temp.max()) / 2
+    for pane, y in zip(panes, (pressure_trace(x), temp)):
         r = trace_rect(pane)
         p.drawPath(path_through(
             [QPointF(r.left() + xi * r.width(), r.bottom() - yi * r.height())
@@ -183,12 +209,25 @@ def drift_traces(npts=600):
     return x, out
 
 
+DRIFT_TOP    = BODY.top() + 150
+DRIFT_BOTTOM = BODY.bottom() - 150
+
+
+def drift_scale():
+    '''
+    Returns the drift design's vertical scale, in pixels per unit of
+    drift_traces()'s values.
+    '''
+    _, ys = drift_traces()
+    return (DRIFT_BOTTOM - DRIFT_TOP) / 2 / max(np.abs(y).max() for y in ys)
+
+
 def draw_drift(p):
     '''
     Three traces fanning out from a shared tare point on a zero line.
     '''
     left, right = BODY.left() + 120, BODY.right() - 110
-    top, bottom = BODY.top() + 150, BODY.bottom() - 150
+    top, bottom = DRIFT_TOP, DRIFT_BOTTOM
     mid = (top + bottom) / 2
 
     for y in (top, bottom, (top + mid) / 2, (mid + bottom) / 2):
@@ -196,7 +235,7 @@ def draw_drift(p):
     grid_line(p, mid, ZERO_PEN)
 
     x, ys = drift_traces()
-    scale = (bottom - top) / 2 / max(np.abs(y).max() for y in ys)
+    scale = drift_scale()
     p.setBrush(Qt.BrushStyle.NoBrush)
     # Back to front, so the brightest trace is on top.
     for y, color in zip(reversed(ys), DRIFT_TRACES):
@@ -214,10 +253,11 @@ def draw_drift(p):
 DESIGNS = ('drift', 'plots')
 
 
-def draw(design='plots', color=None):
+def draw(design='plots', color=None, temperature='wander'):
     '''
     Returns the icon as a SIZE x SIZE QImage, in design, on the background
-    color (by default the design's own).  Needs a QGuiApplication.
+    color (by default the design's own), with the plots design's
+    temperature trace.  Needs a QGuiApplication.
     '''
     img = QImage(SIZE, SIZE, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(Qt.GlobalColor.transparent)
@@ -225,7 +265,7 @@ def draw(design='plots', color=None):
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     draw_body(p, color or DESIGN_COLORS[design])
     if design == 'plots':
-        draw_plots(p)
+        draw_plots(p, temperature)
     else:
         draw_drift(p)
     p.end()
@@ -237,6 +277,9 @@ def main():
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--design', choices=DESIGNS, default='plots')
+    parser.add_argument('--temperature', choices=sorted(TEMPERATURES),
+                        default='wander',
+                        help="The plots design's temperature trace.")
     parser.add_argument('--color', choices=sorted(COLORS),
                         help="Background colour (default: the design's).")
     parser.add_argument('--out', default=ICON_PNG,
@@ -244,7 +287,7 @@ def main():
     args = parser.parse_args()
 
     QGuiApplication(sys.argv[:1])
-    draw(args.design, args.color).save(args.out)
+    draw(args.design, args.color, args.temperature).save(args.out)
     print('wrote', args.out)
 
 
