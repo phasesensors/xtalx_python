@@ -10,23 +10,37 @@ pressure controller, with a '+' button to add sensors and a panel to
 control the pressure.
 '''
 import argparse
+import importlib.metadata
 import sys
 
 from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout,
-                               QLabel, QMainWindow, QSplitter, QVBoxLayout,
-                               QWidget)
+                               QLabel, QMainWindow, QMessageBox, QSplitter,
+                               QVBoxLayout, QWidget)
 
 import glotlib2.pyside6
 
 from . import model
 from .controller_panel import ControllerPanel
+from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
 from .sensor_list import SensorListPanel
 
 
 APP_NAME          = 'XtalX Monitor'
 UPDATE_PERIOD_MS  = 50
+ABOUT_ICON_SIZE   = 64
+
+
+def version():
+    '''
+    Returns the installed xtalx package's version, which is the monitor's.
+    '''
+    try:
+        return importlib.metadata.version('xtalx')
+    except importlib.metadata.PackageNotFoundError:
+        return 'unknown'
 
 
 class MainWindow(QMainWindow):
@@ -41,6 +55,13 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
+
+        # On macOS, Qt moves an action with the About role into the
+        # application menu, as "About XtalX Monitor".
+        about = QAction('About %s' % APP_NAME, self)
+        about.setMenuRole(QAction.MenuRole.AboutRole)
+        about.triggered.connect(self._about)
+        self.menuBar().addMenu('&Help').addAction(about)
 
         self.monitor = model.Monitor(seed=seed)
         self.plots   = PlotPanel()
@@ -161,6 +182,22 @@ class MainWindow(QMainWindow):
         visible = [e for e in self.monitor.entries if e.visible]
         self.plots.update_readout(visible[0] if len(visible) == 1 else None)
 
+    def _about(self):
+        # The macOS style shows a message box's text in bold, so the name
+        # goes there and the rest in the informative text.
+        box = QMessageBox(self)
+        box.setWindowTitle('About %s' % APP_NAME)
+        box.setIconPixmap(
+            QApplication.windowIcon().pixmap(ABOUT_ICON_SIZE))
+        box.setText(APP_NAME)
+        box.setInformativeText(
+            '<p>Version %s</p>'
+            '<p>Monitors XtalX pressure sensors: XTIs on USB, and XHTISSs '
+            'on SPI adapters.</p>'
+            '<p>Copyright © 2026 Phase Advanced Sensor Systems, Inc.</p>'
+            % version())
+        box.exec()
+
     # Controller.
     def _controller_sensor_chosen(self, entry):
         self.monitor.set_controller_entry(entry)
@@ -267,8 +304,15 @@ def main(argv=None):
     args, qt_args = parse_args(argv)
 
     glotlib2.pyside6.init_backend(msaa=MSAA)
+    # The application name drives the macOS application menu ("About/Hide/
+    # Quit XtalX Monitor"); Qt otherwise takes it from argv[0].  The bold
+    # menu-bar title and the Command-Tab name come from the launcher .app
+    # (make_app.py); started from a terminal, they show the interpreter's.
     QApplication.setApplicationName(APP_NAME)
+    QApplication.setApplicationVersion(version())
     app = QApplication([APP_NAME] + qt_args)
+    # The Dock and window icon.
+    app.setWindowIcon(QIcon(ICON_PNG))
     w   = MainWindow(nsensors=args.sensors, seed=args.seed,
                      scan_usb=not args.no_usb,
                      fake_support=args.enable_fake_support)
