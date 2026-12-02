@@ -65,7 +65,6 @@ class TestPlotPanel(unittest.TestCase):
             self.pp.update_readout(self.a)
             mark_dirty.assert_not_called()
 
-    @unittest.expectedFailure
     def test_moves_outside_plots_do_not_redraw(self):
         # Outside every plot the crosshair is already hidden, so moving the
         # mouse there mustn't redraw every series.

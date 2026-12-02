@@ -548,8 +548,10 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
 
         shown = self.visible_plots()
         if plot is None or plot.rmatrixi is None:
+            # Hiding a line redraws everything, even if it's hidden already.
             for p in shown:
-                self.vlines[p].hide()
+                if self.vlines[p].visible:
+                    self.vlines[p].hide()
             self.mouse_data.emit('')
             return
 
