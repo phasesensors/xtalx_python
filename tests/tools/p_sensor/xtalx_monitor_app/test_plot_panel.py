@@ -65,6 +65,15 @@ class TestPlotPanel(unittest.TestCase):
             self.pp.update_readout(self.a)
             mark_dirty.assert_not_called()
 
+    @unittest.expectedFailure
+    def test_moves_outside_plots_do_not_redraw(self):
+        # Outside every plot the crosshair is already hidden, so moving the
+        # mouse there mustn't redraw every series.
+        self.pp.handle_mouse_moved(None, 5, 5)
+        with mock.patch.object(self.pp.ctx, 'mark_dirty') as mark_dirty:
+            self.pp.handle_mouse_moved(None, 6, 5)
+            mark_dirty.assert_not_called()
+
     def tare(self, p):
         '''
         Tares or untares plot p and runs its animation to the end.
