@@ -12,6 +12,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
 from xtalx.tools.p_sensor.xtalx_monitor_app.app import (APP_NAME, MainWindow,
                                                         parse_args)
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import HISTORY_RATE_HZ
+from xtalx.tools.p_sensor.xtalx_monitor_app.plots import MSAA
 
 from .qt_app import get_app
 
@@ -23,7 +24,17 @@ class TestParseArgs(unittest.TestCase):
         self.assertEqual(args.sensors, 1)
         self.assertIsNone(args.seed)
         self.assertEqual(args.history, 0)
+        self.assertEqual(args.msaa, MSAA)
         self.assertEqual(qt_args, [])
+
+    def test_msaa(self):
+        self.assertEqual(parse_args(['--msaa', '0'])[0].msaa, 0)
+        self.assertEqual(parse_args(['--msaa', '8'])[0].msaa, 8)
+        stderr = io.StringIO()
+        with (contextlib.redirect_stderr(stderr),
+              self.assertRaises(SystemExit)):
+            parse_args(['--msaa', '-1'])
+        self.assertIn('--msaa must be 0 or more', stderr.getvalue())
 
     def test_fake_support(self):
         args, _ = parse_args(['--enable-fake-support', '--sensors', '3',
@@ -101,7 +112,8 @@ class TestMain(unittest.TestCase):
                               calls.QApplication),
             mock.patch.object(app_module, 'MainWindow', calls.MainWindow),
             mock.patch.object(app_module, 'QIcon'),
-            mock.patch('glotlib2.pyside6.init_backend'),
+            mock.patch('glotlib2.pyside6.init_backend',
+                       calls.init_backend),
         )
         calls.QApplication.return_value.exec.return_value = 0
         with contextlib.ExitStack() as stack:
@@ -115,3 +127,29 @@ class TestMain(unittest.TestCase):
                          mock.call(APP_NAME))
         self.assertLess(names.index('set_bundle_name'),
                         names.index('QApplication'))
+
+    def run_main(self, argv):
+        '''
+        Runs main(argv) with nothing created, and returns the mocks it used.
+        '''
+        calls = mock.Mock()
+        calls.QApplication.return_value.exec.return_value = 0
+        with contextlib.ExitStack() as stack:
+            for target in ('QApplication', 'MainWindow', 'QIcon'):
+                stack.enter_context(mock.patch.object(
+                    app_module, target, getattr(calls, target)))
+            stack.enter_context(mock.patch('glotlib2.pyside6.init_backend',
+                                           calls.init_backend))
+            stack.enter_context(mock.patch('xtalx.macos.set_bundle_name'))
+            self.assertEqual(app_module.main(argv), 0)
+        return calls
+
+    def test_msaa(self):
+        calls = self.run_main([])
+        calls.init_backend.assert_called_once_with(msaa=MSAA)
+        self.assertEqual(calls.MainWindow.call_args.kwargs['msaa'], MSAA)
+
+    def test_no_msaa(self):
+        calls = self.run_main(['--msaa', '0'])
+        calls.init_backend.assert_called_once_with(msaa=None)
+        self.assertEqual(calls.MainWindow.call_args.kwargs['msaa'], 0)

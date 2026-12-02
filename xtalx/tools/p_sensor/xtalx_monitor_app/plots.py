@@ -20,6 +20,10 @@ from glotlib2.label import Label
 from .tare import TareAnimation, animated_shift, tare_value, view_at
 
 
+# Multisampling (antialiasing) samples per pixel by default; 0 turns it off.
+# It smooths the lines and text, but multiplies the cost of every pixel the
+# series cover: several times as long a frame for a long, noisy recording
+# that fills its plot.
 MSAA = 4
 
 # While following, the plots show this many seconds up to the newest data.
@@ -129,9 +133,9 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     M_L, M_R, M_B, M_T = 90, 14, 44, 14
     GAP_Y              = 54
 
-    def __init__(self):
+    def __init__(self, msaa=MSAA):
         QObject.__init__(self)
-        self.widget    = glotlib2.pyside6.GLWidgetFocusable(MSAA,
+        self.widget    = glotlib2.pyside6.GLWidgetFocusable(msaa or None,
                                                             delegate=self)
         self.ctx       = self.widget.ctx
         self.mode      = MODE_VALUES

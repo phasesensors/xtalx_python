@@ -53,7 +53,7 @@ class MainWindow(QMainWindow):
     sensors, vessel and controller don't appear at all, and ctl is None.
     '''
     def __init__(self, nsensors=1, seed=None, scan_usb=True,
-                 fake_support=False, history_secs=0):
+                 fake_support=False, history_secs=0, msaa=MSAA):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
@@ -66,7 +66,7 @@ class MainWindow(QMainWindow):
         self.menuBar().addMenu('&Help').addAction(about)
 
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs)
-        self.plots   = PlotPanel()
+        self.plots   = PlotPanel(msaa=msaa)
         self.sensors = SensorListPanel(can_add=fake_support)
         self.ctl     = ControllerPanel() if fake_support else None
 
@@ -294,6 +294,11 @@ def parse_args(argv=None):
                              'readings at %g Hz, to test the plots with a '
                              'long recording; needs --enable-fake-support.'
                              % model.HISTORY_RATE_HZ)
+    parser.add_argument('--msaa', type=int, default=MSAA, metavar='N',
+                        help='Antialiasing samples per pixel (default %d); '
+                             '0 turns it off, which draws long, noisy '
+                             'recordings much faster but more roughly.'
+                             % MSAA)
     parser.add_argument('--no-usb', action='store_true',
                         help="Don't look for real sensors (XTIs, and XHTISSs "
                              "on SPIAs) on USB.")
@@ -302,6 +307,8 @@ def parse_args(argv=None):
         for name in ('sensors', 'seed', 'history'):
             if getattr(args, name) is not None:
                 parser.error('--%s needs --enable-fake-support' % name)
+    if args.msaa < 0:
+        parser.error('--msaa must be 0 or more')
     if args.sensors is None:
         args.sensors = 1
     if args.history is None:
@@ -312,7 +319,8 @@ def parse_args(argv=None):
 def main(argv=None):
     args, qt_args = parse_args(argv)
 
-    glotlib2.pyside6.init_backend(msaa=MSAA)
+    # Sets the samples for every GL context, so before the QApplication.
+    glotlib2.pyside6.init_backend(msaa=args.msaa or None)
     # The application name drives the macOS application menu ("About/Hide/
     # Quit XtalX Monitor"); Qt otherwise takes it from argv[0].  The bold
     # menu-bar title and the Command-Tab name come from the launcher .app
@@ -328,7 +336,7 @@ def main(argv=None):
     w   = MainWindow(nsensors=args.sensors, seed=args.seed,
                      scan_usb=not args.no_usb,
                      fake_support=args.enable_fake_support,
-                     history_secs=args.history)
+                     history_secs=args.history, msaa=args.msaa)
     try:
         w.show()
         rc = app.exec()

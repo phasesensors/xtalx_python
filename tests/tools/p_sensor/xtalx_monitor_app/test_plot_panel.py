@@ -73,6 +73,13 @@ class TestPlotPanel(unittest.TestCase):
             self.pp.handle_mouse_moved(None, 6, 5)
             mark_dirty.assert_not_called()
 
+    def test_msaa(self):
+        self.assertEqual(self.pp.ctx.msaa, 4)
+        pp = PlotPanel(msaa=0)
+        self.addCleanup(pp.widget.deleteLater)
+        self.addCleanup(pp.shutdown)
+        self.assertIsNone(pp.ctx.msaa)
+
     def tare(self, p):
         '''
         Tares or untares plot p and runs its animation to the end.
