@@ -5,6 +5,7 @@ MODULE_DEPS :=
 MODULES := \
 	setup.cfg \
 	setup.py \
+	xtalx/*.py \
 	xtalx/p_sensor/*.py \
 	xtalx/t_sensor/*.py \
 	xtalx/z_sensor/*.py \
