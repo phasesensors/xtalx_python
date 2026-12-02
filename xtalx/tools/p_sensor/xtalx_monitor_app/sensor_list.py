@@ -4,7 +4,7 @@
 The sidebar's list of sensors, with a "show all" checkbox above it that
 stays in view and '+'/'-' buttons below it.
 '''
-from PySide6.QtCore import QEvent, QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
                                QHBoxLayout, QLabel, QListWidget,
@@ -164,15 +164,26 @@ class SensorListPanel(QWidget):
     def _row_option(self):
         '''
         Returns the style option the list draws its first row with, in
-        viewport coordinates, or None if the list is empty.
+        viewport coordinates.  If the list is empty, as it is until a real
+        sensor appears when there are no fake ones, returns the option for a
+        row like the ones add_entry() adds, at the top of the list.
         '''
-        if not self.list.count():
-            return None
-        idx = self.list.model().index(0, 0)
         opt = QStyleOptionViewItem()
         self.list.initViewItemOption(opt)
-        opt.rect = self.list.visualRect(idx)
-        self.list.itemDelegate().initStyleOption(opt, idx)
+        if self.list.count():
+            idx      = self.list.model().index(0, 0)
+            opt.rect = self.list.visualRect(idx)
+            self.list.itemDelegate().initStyleOption(opt, idx)
+            return opt
+
+        F = QStyleOptionViewItem.ViewItemFeature
+        opt.features      |= (F.HasCheckIndicator | F.HasDecoration |
+                              F.HasDisplay)
+        opt.checkState     = Qt.CheckState.Checked
+        opt.text           = self.header_label.text()
+        opt.decorationSize = QSize(SWATCH_SIZE, SWATCH_SIZE)
+        opt.rect           = QRect(0, 0, self.list.viewport().width(),
+                                   opt.fontMetrics.height())
         return opt
 
     def _align_header(self):
@@ -181,9 +192,7 @@ class SensorListPanel(QWidget):
         rows' checkboxes, and its text so it starts where the rows' colour
         swatches do.
         '''
-        opt = self._row_option()
-        if opt is None:
-            return
+        opt   = self._row_option()
         style = self.list.style()
         check = style.subElementRect(
             QStyle.SubElement.SE_ItemViewItemCheckIndicator, opt, self.list)

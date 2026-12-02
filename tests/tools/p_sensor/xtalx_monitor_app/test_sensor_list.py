@@ -90,7 +90,6 @@ class TestHeader(unittest.TestCase):
         return (self.panel.show_all.geometry().getRect(),
                 self.panel.header_label.geometry().getRect())
 
-    @unittest.expectedFailure
     def test_aligned_before_any_sensor(self):
         # With no sensors yet, the header is placed as it will be once the
         # first one is listed.
