@@ -112,7 +112,6 @@ class TestBuild(unittest.TestCase):
 
 
 class TestDefaultPython(unittest.TestCase):
-    @unittest.expectedFailure
     def test_venv_interpreter_kept(self):
         # A venv's python is a link to the base interpreter; resolving it
         # would run the app outside the venv, so the default is the path

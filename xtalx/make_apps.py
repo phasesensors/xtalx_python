@@ -170,7 +170,10 @@ def parse_args(description, argv=None):
     Parses the options shared by make_apps and each app's make_app.
     '''
     parser = argparse.ArgumentParser(description=description)
-    parser.add_argument('--python', default=os.path.realpath(sys.executable),
+    # The interpreter's path as run, not with links resolved: a venv's
+    # python is a link to its base interpreter, which would run the apps
+    # outside the venv.
+    parser.add_argument('--python', default=os.path.abspath(sys.executable),
                         help='Interpreter the apps run (default: the one '
                              'running this).')
     parser.add_argument('--out', default='.',
