@@ -395,7 +395,12 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         Switches taring on or off for plot p, animated.  Pressing T
         mid-animation reverses it from wherever it got to.
         '''
-        now     = time.monotonic()
+        # Bring the animation up to date first: its last frame may not have
+        # run yet even though its time is up, and then the bounds it last
+        # asked for are a frame short of the state being left.
+        now = time.monotonic()
+        if self.tares[p].animating:
+            self._animate(p, now)
         leaving = self.tares[p].toggle(now)
 
         # Leaving a state: remember the plot's vertical bounds to come back

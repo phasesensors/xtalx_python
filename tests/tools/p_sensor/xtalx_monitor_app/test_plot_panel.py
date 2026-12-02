@@ -119,7 +119,6 @@ class TestPlotPanel(unittest.TestCase):
         self.assertEqual([l.text for l in self.pp.readout_labels],
                          ['+0.0900 PSI', '22.0090 °C'])
 
-    @unittest.expectedFailure
     def test_toggle_after_time_is_up_saves_end_view(self):
         # Not following, so each tare state returns to the bounds it was
         # left with.  T pressed once the animation's time is up, but before
