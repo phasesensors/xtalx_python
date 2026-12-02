@@ -23,6 +23,7 @@ import random
 import threading
 import time
 
+import numpy as np
 import usb.core
 import usb.util
 
@@ -30,6 +31,7 @@ import xtalx.p_sensor
 import xtalx.spi_adapter
 import xtalx.tools.usb
 from xtalx.p_sensor import make_fake_polynomials
+from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
 from xtalx.p_sensor.exception import XtalXException
 from xtalx.tools.simulation import (PressureController, PressureSensor,
                                     PressureVessel)
@@ -65,6 +67,16 @@ P_SLOPE      = 1e-4
 T_OFFSET_C   = 0.1
 P_NOISE_PSI  = 0.05
 T_NOISE_C    = 0.005
+
+# Fake history, for testing the plots with a long recording: a new fake
+# sensor can start with readings going back some time before it was added,
+# at an XHTISS's rate, of a lab at ambient conditions that wander slowly
+# (shared by all sensors), with the sensor's own errors and noise.  Each
+# wander is the sum of sinusoids with these periods (seconds), amplitudes
+# and phases.
+HISTORY_RATE_HZ = 4
+P_WANDER        = ((86400, 0.10, 0.3), (7200, 0.03, 2.0), (1500, 0.01, 4.1))
+T_WANDER        = ((86400, 1.00, 1.2), (5400, 0.30, 5.0), (1200, 0.05, 0.7))
 
 # State of the "show all" checkbox, from the sensors' show/hide checkboxes.
 SHOW_NONE = 0
@@ -158,6 +170,35 @@ class Sample:
 SCAN_ERRORS = (usb.core.USBError, ValueError, XtalXException)
 
 
+def _wander(t, waves):
+    return sum(a * np.sin(2 * np.pi * t / period + phase)
+               for period, a, phase in waves)
+
+
+def fake_history(sensor, t_end, secs, rng):
+    '''
+    Returns secs seconds of readings from the fake sensor, as Samples at
+    HISTORY_RATE_HZ ending just before t_end, of ambient conditions
+    wandering by P_WANDER and T_WANDER.  The errors and noise are the
+    sensor's, as in FakeSensor.get_perturbed_measurement(), but the
+    frequencies are left at the sensor's ambient ones: computing them for
+    every reading would take far too long.  rng is a numpy Generator.
+    '''
+    n  = int(secs * HISTORY_RATE_HZ)
+    t  = t_end - np.arange(n, 0, -1) / HISTORY_RATE_HZ
+    p  = AMBIENT_PSI + _wander(t, P_WANDER)
+    tc = AMBIENT_C + _wander(t, T_WANDER)
+    p  = (p + sensor.p_error_offset_psi +
+          sensor.p_error_slope * (p - AMBIENT_PSI) +
+          rng.uniform(-sensor.p_noise_psi, sensor.p_noise_psi, n))
+    tc = (tc + sensor.t_error_offset_c +
+          sensor.t_error_slope * (tc - AMBIENT_C) +
+          rng.uniform(-sensor.t_noise_c, sensor.t_noise_c, n))
+    m  = sensor.get_perturbed_measurement(AMBIENT_C, AMBIENT_PSI)
+    return [Sample(ti, pi, ci, m.pressure_freq, m.temp_freq)
+            for ti, pi, ci in zip(t.tolist(), p.tolist(), tc.tolist())]
+
+
 class SensorEntry:
     '''
     A sensor known to the monitor, connected or not.  Its history stays
@@ -230,6 +271,7 @@ class Monitor:
     fake sensor added becomes the controller's, and the controller's sensor
     can't be disconnected or removed.  Fake sensors are named FAKE-1,
     FAKE-2, ... in the order they are added, and names are never reused.
+    Each starts with history_secs of fake history (see fake_history()).
     The controller is polled from its sensor's thread, just before that
     thread reads the sensor, so that one sensor is never read from two
     threads at once (FakeSensor.time_ns_increasing() isn't thread-safe).
@@ -254,14 +296,15 @@ class Monitor:
     threads, and everything else from one thread (the GUI's).
     '''
     def __init__(self, period=SAMPLE_PERIOD_SECS, seed=None,
-                 full_scale_psi=FULL_SCALE_PSI, find_usb=None,
-                 make_xti=xtalx.p_sensor.XTI,
+                 full_scale_psi=FULL_SCALE_PSI, history_secs=0,
+                 find_usb=None, make_xti=xtalx.p_sensor.XTI,
                  make_spia=xtalx.spi_adapter.SPIA,
                  make_prober=xtalx.p_sensor.XHTISSProber,
                  make_xhtiss=xtalx.p_sensor.XHTISS, claim=claim_interfaces,
                  dispose=usb.util.dispose_resources):
         self.period            = period
         self.rng               = random.Random(seed)
+        self.history_secs      = history_secs
         self.polys             = make_fake_polynomials(full_scale_psi)
         self.t0_ns             = time.time_ns()
         self.vessel            = PressureVessel()
@@ -305,8 +348,8 @@ class Monitor:
     # Fake sensors.
     def add_sensor(self):
         '''
-        Creates and connects a new fake sensor with random errors and
-        returns its entry.
+        Creates and connects a new fake sensor with random errors, and
+        history_secs of fake history, and returns its entry.
         '''
         name   = 'FAKE-%u' % self.next_index
         rng    = self.rng
@@ -320,6 +363,10 @@ class Monitor:
         self.next_index += 1
 
         entry = SensorEntry(self, name, sensor)
+        if self.history_secs:
+            entry.history = fake_history(
+                sensor, self.now_t(), self.history_secs,
+                np.random.default_rng(rng.getrandbits(64)))
         self.entries.append(entry)
         if self.controller is None:
             self.controller       = PressureController(self.vessel, sensor)

@@ -6,6 +6,7 @@ import time
 import unittest
 
 from xtalx.p_sensor import FakeSensor
+from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
 from xtalx.tools.p_sensor.xtalx_monitor_app import model
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
     SHOW_ALL, SHOW_NONE, SHOW_SOME, Monitor, Sample, SensorEntry,
@@ -97,6 +98,52 @@ class TestSensorEntry(unittest.TestCase):
     def test_latest_empty(self):
         self.assertIsNone(self.entry.latest())
         self.assertFalse(self.entry.connected)
+
+
+class TestFakeHistory(unittest.TestCase):
+    def make_monitor(self, **kwargs):
+        m = Monitor(period=PERIOD, seed=1, **kwargs)
+        self.addCleanup(m.shutdown)
+        return m
+
+    def test_none_by_default(self):
+        self.assertEqual(self.make_monitor().add_sensor().history, [])
+
+    def test_history(self):
+        m   = self.make_monitor(history_secs=100)
+        e   = m.add_sensor()
+        now = m.now_t()
+        h   = e.history
+        self.assertEqual(len(h), 100 * model.HISTORY_RATE_HZ)
+        ts = [s.t for s in h]
+        for t0, t1 in zip(ts, ts[1:]):
+            self.assertAlmostEqual(t1 - t0, 1 / model.HISTORY_RATE_HZ)
+        self.assertLess(ts[-1], now)
+        self.assertGreater(ts[-1], now - 1)
+
+        # Ambient conditions, wandering a little, with the sensor's errors
+        # and noise.
+        for s in h:
+            self.assertLess(abs(s.pressure_psi - AMBIENT_PSI), 1)
+            self.assertLess(abs(s.temp_c - AMBIENT_C), 2)
+            self.assertFalse(math.isnan(s.pressure_freq))
+            self.assertFalse(math.isnan(s.temp_freq))
+        ps = [s.pressure_psi for s in h]
+        self.assertGreater(max(ps) - min(ps), 0.05)
+
+    def test_sensors_differ(self):
+        m      = self.make_monitor(history_secs=10)
+        e1, e2 = m.add_sensor(), m.add_sensor()
+        self.assertNotEqual([s.pressure_psi for s in e1.history],
+                            [s.pressure_psi for s in e2.history])
+
+    def test_seeded_history_is_repeatable(self):
+        # The same apart from the ambient wander, which moves a little as
+        # each history ends when its sensor was added.
+        h1, h2 = [self.make_monitor(history_secs=10).add_sensor().history
+                  for _ in range(2)]
+        for s1, s2 in zip(h1, h2):
+            self.assertAlmostEqual(s1.pressure_psi, s2.pressure_psi, 4)
 
 
 class TestMonitor(unittest.TestCase):
