@@ -117,7 +117,7 @@ class TestMain(unittest.TestCase):
                        calls.init_backend),
         )
         calls.QApplication.return_value.exec.return_value = 0
-        calls.MainWindow.return_value.recorders = {}
+        calls.MainWindow.return_value.reachable_recorders.return_value = []
         with contextlib.ExitStack() as stack:
             for p in patches:
                 stack.enter_context(p)
@@ -136,7 +136,7 @@ class TestMain(unittest.TestCase):
         '''
         calls = mock.Mock()
         calls.QApplication.return_value.exec.return_value = 0
-        calls.MainWindow.return_value.recorders = {}
+        calls.MainWindow.return_value.reachable_recorders.return_value = []
         with contextlib.ExitStack() as stack:
             for target in ('QApplication', 'MainWindow', 'QIcon'):
                 stack.enter_context(mock.patch.object(

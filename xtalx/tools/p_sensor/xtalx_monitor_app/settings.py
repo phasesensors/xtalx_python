@@ -12,26 +12,29 @@ class Destination:
     '''
     A place the monitor can record to: key names it in the settings, title
     and description are shown in the Settings dialog, short_name in the
-    status bar, and port is its default port.
+    status bar, and port is its default port.  reflector says whether it's
+    a tsdbreflector rather than a tsdbserver.
     '''
-    def __init__(self, key, title, short_name, description, port):
+    def __init__(self, key, title, short_name, description, port,
+                 reflector):
         self.key         = key
         self.title       = title
         self.short_name  = short_name
         self.description = description
         self.port        = port
+        self.reflector   = reflector
 
 
 LOCAL = Destination(
     'local', 'Record locally', 'local',
     'Keeps every reading in the simple_tsdb server on this computer.',
-    LOCAL_PORT)
+    LOCAL_PORT, False)
 REFLECTOR = Destination(
     'reflector', 'Reflect off-site', 'off-site',
     'Sends every reading through the simple_tsdb reflector on this '
     'computer to a remote server.  The reflector keeps readings only '
     "while the remote server can't be reached.",
-    REFLECTOR_PORT)
+    REFLECTOR_PORT, True)
 DESTINATIONS = (LOCAL, REFLECTOR)
 
 DEFAULT_HOST = '127.0.0.1'

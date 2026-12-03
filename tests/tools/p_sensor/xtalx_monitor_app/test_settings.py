@@ -7,16 +7,18 @@ import unittest
 from unittest import mock
 
 from PySide6.QtCore import QEvent, QSettings
+from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import settings
 from xtalx.tools.p_sensor.xtalx_monitor_app.app import MainWindow
 from xtalx.tools.p_sensor.xtalx_monitor_app.recorder import (
-    LOCAL_PORT, REFLECTOR_PORT, Recorder, SeriesStatus)
+    CHECKING, LOCAL_PORT, REFLECTOR_PORT, Recorder, SeriesStatus)
 from xtalx.tools.p_sensor.xtalx_monitor_app.settings import (
     LOCAL, REFLECTOR, DestinationSettings)
 from xtalx.tools.p_sensor.xtalx_monitor_app.settings_dialog import (
-    STALL_SECS, DestinationBox, summary)
+    CHECK_PERIOD_SECS, CHECKING_COLOR, CONNECTED_COLOR, ERROR_COLOR,
+    STALL_SECS, DestinationBox, connection_status, ink_center, summary)
 
 from .qt_app import get_app
 
@@ -99,11 +101,56 @@ class StubRecorder:
         return self.statuses
 
 
+class StubChecker:
+    def __init__(self):
+        self.outcome  = CHECKING
+        self.starts   = 0
+        self.busy     = False
+        self.last_age = None
+
+    def start(self):
+        self.starts += 1
+
+    def running(self):
+        return self.busy
+
+    def age(self):
+        return self.last_age
+
+    def result(self):
+        return self.outcome
+
+
+class TestConnectionStatus(unittest.TestCase):
+    def test_statuses(self):
+        self.assertEqual(connection_status(None),
+                         (CONNECTED_COLOR, 'Connected'))
+        self.assertEqual(connection_status(CHECKING),
+                         (CHECKING_COLOR, 'Checking...'))
+        self.assertEqual(connection_status('[Errno 61] Connection refused'),
+                         (ERROR_COLOR, '[Errno 61] Connection refused'))
+
+
+class TestInkCenter(unittest.TestCase):
+    def test_capital_middle(self):
+        get_app()
+        font = QApplication.font()
+        fm   = QFontMetricsF(font)
+        for scale in (1, 2):
+            # Half-way up the capitals, give or take a device pixel.
+            self.assertAlmostEqual(ink_center(font, 'C', scale),
+                                   fm.ascent() - fm.capHeight() / 2,
+                                   delta=1)
+        self.assertEqual(ink_center(font, ' ', 2), fm.ascent() / 2)
+
+
 class TestDestinationBox(unittest.TestCase):
     def setUp(self):
         get_app()
-        self.rec = StubRecorder()
-        self.box = DestinationBox(LOCAL, DestinationSettings(), self.rec)
+        self.rec     = StubRecorder()
+        self.checker = StubChecker()
+        self.box     = DestinationBox(LOCAL, DestinationSettings(), self.rec,
+                                      self.checker)
         self.addCleanup(self.box.deleteLater)
         self.changes = []
         self.box.changed.connect(self.changes.append)
@@ -128,6 +175,37 @@ class TestDestinationBox(unittest.TestCase):
         # Unchanged: nothing to do.
         self.box._address_changed()
         self.assertEqual(len(self.changes), 1)
+
+    def test_address_change_checks(self):
+        self.box.port.setValue(4100)
+        self.box._address_changed()
+        self.assertEqual(self.checker.starts, 1)
+
+    def test_connection_status(self):
+        self.assertEqual(self.box.connection.text(), 'Checking...')
+        self.assertEqual(self.box.dot.color, CHECKING_COLOR)
+        self.checker.outcome = None
+        self.box.refresh()
+        self.assertEqual(self.box.connection.text(), 'Connected')
+        self.assertEqual(self.box.dot.color, CONNECTED_COLOR)
+        self.checker.outcome = 'No answer'
+        self.box.refresh()
+        self.assertEqual(self.box.connection.text(), 'No answer')
+        self.assertEqual(self.box.dot.color, ERROR_COLOR)
+
+    def test_checks_periodically(self):
+        self.box.check()
+        self.assertEqual(self.checker.starts, 1)
+        # Not while one is running, nor until the last is old enough.
+        self.checker.busy = True
+        self.box.check()
+        self.checker.busy     = False
+        self.checker.last_age = CHECK_PERIOD_SECS / 2
+        self.box.check()
+        self.assertEqual(self.checker.starts, 1)
+        self.checker.last_age = CHECK_PERIOD_SECS
+        self.box.check()
+        self.assertEqual(self.checker.starts, 2)
 
     def test_empty_host_restored(self):
         self.box.host.setText('  ')
@@ -210,6 +288,16 @@ class TestMainWindowRecording(unittest.TestCase):
         self.assertEqual(w.recording_status(), ('Recording: local', False))
         w._show_settings()
         self.assertIs(w.settings_dialog, dialog)
+
+    def test_reachable_recorders(self):
+        w = self.make_window()
+        for dest, err in ((LOCAL, None), (REFLECTOR, 'Connection refused')):
+            w.checkers[dest.key].check = (
+                lambda host, port, reflector, err=err: err)
+        with mock.patch.object(Recorder, 'closing', return_value=1):
+            self.assertEqual(w.reachable_recorders(), [w.recorders['local']])
+        with mock.patch.object(Recorder, 'closing', return_value=0):
+            self.assertEqual(w.reachable_recorders(), [])
 
     def test_no_default_or_close_button(self):
         w = self.make_window()

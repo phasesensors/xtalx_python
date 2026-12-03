@@ -1,12 +1,17 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
+import socket
 import threading
 import time
 import unittest
 from unittest import mock
 
+from simple_tsdb.client import (ConnectionClosedException, StatusCode,
+                                StatusException)
+
 from xtalx.tools.p_sensor.xtalx_monitor_app import recorder
-from xtalx.tools.p_sensor.xtalx_monitor_app.recorder import Recorder
+from xtalx.tools.p_sensor.xtalx_monitor_app.recorder import (
+    CHECKING, ConnectionChecker, Recorder, check_connection, error_text)
 
 
 def wait_for(cond, timeout=5):
@@ -178,3 +183,121 @@ class TestRecorder(unittest.TestCase):
 
     def test_ports(self):
         self.assertNotEqual(recorder.LOCAL_PORT, recorder.REFLECTOR_PORT)
+
+
+class TestErrorText(unittest.TestCase):
+    def test_texts(self):
+        self.assertEqual(
+            error_text(StatusException(StatusCode.NO_SUCH_MEASUREMENT)),
+            'NO_SUCH_MEASUREMENT (-19)')
+        self.assertEqual(error_text(StatusException(-999)), 'status (-999)')
+        self.assertEqual(error_text(ConnectionClosedException()),
+                         'Connection closed')
+        self.assertEqual(error_text(socket.timeout()), 'No answer')
+        self.assertEqual(error_text(ConnectionRefusedError(
+            61, 'Connection refused')), '[Errno 61] Connection refused')
+        self.assertEqual(error_text(ValueError()), 'ValueError')
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+class TestCheckConnection(unittest.TestCase):
+    def test_nothing_listening(self):
+        err = check_connection('127.0.0.1', free_port(), False)
+        self.assertIn('refused', err.lower())
+
+    def test_no_answer(self):
+        # Accepts the connection but never answers.
+        with socket.socket() as srv:
+            srv.bind(('127.0.0.1', 0))
+            srv.listen()
+            port = srv.getsockname()[1]
+            t0   = time.monotonic()
+            err  = check_connection('127.0.0.1', port, False, timeout=0.2)
+        self.assertEqual(err, 'No answer')
+        self.assertLess(time.monotonic() - t0, 2)
+
+    def check_with(self, client, reflector):
+        with socket.socket() as srv:
+            srv.bind(('127.0.0.1', 0))
+            srv.listen()
+            port = srv.getsockname()[1]
+            with mock.patch('simple_tsdb.Client', return_value=client):
+                return check_connection('127.0.0.1', port, reflector)
+
+    def test_server_answers(self):
+        client = mock.Mock()
+        self.assertIsNone(self.check_with(client, False))
+        client.get_version_info.assert_called_once_with()
+        client.get_schema.assert_not_called()
+        client.conn.socket.settimeout.assert_called_once()
+        client.close.assert_called_once_with()
+
+    def test_reflector_answers(self):
+        client = mock.Mock()
+        self.assertIsNone(self.check_with(client, True))
+        client.get_schema.assert_called_once_with('sensor_data',
+                                                  'xtalx_data')
+        client.get_version_info.assert_not_called()
+
+    def test_reflector_without_measurement(self):
+        client = mock.Mock()
+        client.get_schema.side_effect = StatusException(
+            StatusCode.NO_SUCH_MEASUREMENT)
+        self.assertEqual(self.check_with(client, True),
+                         'NO_SUCH_MEASUREMENT (-19)')
+        client.close.assert_called_once_with()
+
+
+class TestConnectionChecker(unittest.TestCase):
+    def setUp(self):
+        self.rec    = Recorder('127.0.0.1', 4000)
+        self.gate   = threading.Event()
+        self.calls  = []
+        self.answer = None
+
+        def check(host, port, reflector):
+            self.calls.append((host, port, reflector))
+            self.gate.wait()
+            return self.answer
+
+        self.checker = ConnectionChecker(self.rec, True, check=check)
+        self.addCleanup(self.finish)
+
+    def finish(self):
+        self.gate.set()
+        self.checker.wait()
+
+    def test_check(self):
+        self.assertEqual(self.checker.result(), CHECKING)
+        self.assertIsNone(self.checker.age())
+        self.checker.start()
+        self.checker.start()
+        self.assertTrue(self.checker.running())
+        self.gate.set()
+        self.checker.wait()
+        self.assertEqual(self.calls, [('127.0.0.1', 4000, True)])
+        self.assertIsNone(self.checker.result())
+        self.assertLess(self.checker.age(), 5)
+
+    def test_error(self):
+        self.answer = 'Connection refused'
+        self.gate.set()
+        self.checker.start()
+        self.checker.wait()
+        self.assertEqual(self.checker.result(), 'Connection refused')
+
+    def test_new_address_needs_new_check(self):
+        self.gate.set()
+        self.checker.start()
+        self.checker.wait()
+        self.rec.set_address('127.0.0.1', 4100)
+        self.assertEqual(self.checker.result(), CHECKING)
+        self.checker.start()
+        self.checker.wait()
+        self.assertIsNone(self.checker.result())
+        self.assertEqual(self.calls[-1], ('127.0.0.1', 4100, True))

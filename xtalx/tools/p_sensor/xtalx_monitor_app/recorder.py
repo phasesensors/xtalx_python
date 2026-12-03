@@ -16,10 +16,13 @@ and the server's info socket shows each sensor's connection.  Readings go
 to the measurement MEASUREMENT in the database DATABASE, in a series named
 by the sensor's serial number.
 '''
+import socket
 import threading
 import time
 
 import simple_tsdb
+from simple_tsdb.client import (ConnectionClosedException, StatusCode,
+                                StatusException)
 
 
 DATABASE    = 'sensor_data'
@@ -30,6 +33,123 @@ MEASUREMENT = 'xtalx_data'
 # move, and not to 4001, the default for the tsdbserver's info socket.
 LOCAL_PORT     = 4000
 REFLECTOR_PORT = 4002
+
+
+# How long a connection check may take to connect, and then to get an
+# answer.
+CHECK_TIMEOUT = 2
+
+STATUS_NAMES = {v: k for k, v in vars(StatusCode).items()
+                if isinstance(v, int)}
+
+
+def error_text(e):
+    '''
+    Returns a short description of an exception from simple_tsdb's client.
+    '''
+    if isinstance(e, StatusException):
+        return '%s (%d)' % (STATUS_NAMES.get(e.status_code, 'status'),
+                            e.status_code)
+    if isinstance(e, ConnectionClosedException):
+        return 'Connection closed'
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        return 'No answer'
+    return str(e) or type(e).__name__
+
+
+def check_connection(host, port, reflector, timeout=CHECK_TIMEOUT):
+    '''
+    Returns None if the simple_tsdb server (or, if reflector, the
+    tsdbreflector) at host:port answers, or a description of what went
+    wrong.  A server is asked for its version; a reflector doesn't answer
+    that, so it's asked for the schema of the measurement the monitor
+    records to, which also checks that the measurement exists.  It uses a
+    connection of its own, as a PushQueue's client can only be used from
+    the queue's thread, and gives up after timeout seconds to connect and
+    as long again to answer.
+    '''
+    try:
+        # Client has no timeouts of its own: connect once with one, so that
+        # an unreachable host fails quickly, then give its socket one.
+        socket.create_connection((host, port), timeout=timeout).close()
+        c = simple_tsdb.Client(host, port)
+        c.connect()
+        try:
+            c.conn.socket.settimeout(timeout)
+            if reflector:
+                c.get_schema(DATABASE, MEASUREMENT)
+            else:
+                c.get_version_info()
+        finally:
+            c.close()
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        return error_text(e)
+    return None
+
+
+CHECKING = 'Checking...'
+
+
+class ConnectionChecker:
+    '''
+    Checks whether a Recorder's server (or reflector) answers, in a thread
+    of its own so that nothing waits for it.  start() starts a check of the
+    recorder's current address unless one is running; result() gives the
+    last check's outcome; wait() waits for a running check to finish.
+    Called from one thread (the GUI's).  check is check_connection(), or a
+    stand-in for tests.
+    '''
+    def __init__(self, recorder, reflector, check=check_connection):
+        self.recorder   = recorder
+        self.reflector  = reflector
+        self.check      = check
+        self.lock       = threading.Lock()
+        self.thread     = None
+        self.address    = None
+        self.error      = None
+        self.checked_at = None
+
+    def running(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def start(self):
+        if self.running():
+            return
+        address     = (self.recorder.host, self.recorder.port)
+        self.thread = threading.Thread(target=self._run, args=address,
+                                       name='ConnectionChecker')
+        self.thread.start()
+
+    def _run(self, host, port):
+        error = self.check(host, port, self.reflector)
+        with self.lock:
+            self.address    = (host, port)
+            self.error      = error
+            self.checked_at = time.monotonic()
+
+    def wait(self):
+        if self.thread is not None:
+            self.thread.join()
+
+    def result(self):
+        '''
+        Returns None if the recorder's server answered the last check of
+        its current address, CHECKING if that address hasn't been checked
+        yet, or else a description of what went wrong.
+        '''
+        with self.lock:
+            if self.address != (self.recorder.host, self.recorder.port):
+                return CHECKING
+            return self.error
+
+    def age(self):
+        '''
+        Returns the seconds since the last check finished, or None.
+        '''
+        with self.lock:
+            if self.checked_at is None:
+                return None
+            return time.monotonic() - self.checked_at
 
 
 class SeriesStatus:

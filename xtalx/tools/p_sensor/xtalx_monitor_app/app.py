@@ -29,7 +29,7 @@ from . import model, settings
 from .controller_panel import ControllerPanel
 from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
-from .recorder import Recorder
+from .recorder import ConnectionChecker, Recorder
 from .sensor_list import SensorListPanel
 from .settings_dialog import SettingsDialog, stalled
 
@@ -84,6 +84,7 @@ class MainWindow(QMainWindow):
         # and recording starts off).
         self.qsettings    = qsettings
         self.recorders    = {}
+        self.checkers     = {}
         self.rec_settings = {}
         for dest in settings.DESTINATIONS:
             ds = (settings.load(qsettings, dest) if qsettings is not None
@@ -91,6 +92,8 @@ class MainWindow(QMainWindow):
             rec = Recorder(ds.host, ds.port)
             rec.set_enabled(ds.enabled)
             self.recorders[dest.key]    = rec
+            self.checkers[dest.key]     = ConnectionChecker(rec,
+                                                            dest.reflector)
             self.rec_settings[dest.key] = ds
         self.rec_since = {k: time.monotonic() for k, ds in
                           self.rec_settings.items() if ds.enabled}
@@ -160,7 +163,8 @@ class MainWindow(QMainWindow):
     def _show_settings(self):
         if self.settings_dialog is None:
             self.settings_dialog = SettingsDialog(
-                [(dest, self.rec_settings[dest.key], self.recorders[dest.key])
+                [(dest, self.rec_settings[dest.key], self.recorders[dest.key],
+                  self.checkers[dest.key])
                  for dest in settings.DESTINATIONS], self)
             self.settings_dialog.changed.connect(self._recording_changed)
         self.settings_dialog.show()
@@ -361,6 +365,23 @@ class MainWindow(QMainWindow):
         self.monitor.shutdown()
         for rec in self.recorders.values():
             rec.close()
+        for checker in self.checkers.values():
+            checker.wait()
+
+    def reachable_recorders(self):
+        '''
+        After shutdown(), checks each destination that still has readings
+        to send, and returns the recorders whose server answered: waiting
+        for the others would be waiting forever, as PushQueue never gives
+        up on a server.
+        '''
+        pending = [k for k, rec in self.recorders.items() if rec.closing()]
+        for k in pending:
+            self.checkers[k].start()
+        for k in pending:
+            self.checkers[k].wait()
+        return [self.recorders[k] for k in pending
+                if self.checkers[k].result() is None]
 
     def closeEvent(self, event):
         self.shutdown()
@@ -485,7 +506,7 @@ def main(argv=None):
         # threads are PushQueue's daemons, which would just be cut off, so
         # give them the chance to finish.
         w.shutdown()
-        wait_for_recorders(w.recorders.values())
+        wait_for_recorders(w.reachable_recorders())
         w.deleteLater()
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     return rc
