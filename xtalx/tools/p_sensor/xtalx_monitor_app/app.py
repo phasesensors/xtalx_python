@@ -17,8 +17,9 @@ import time
 from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout,
-                               QLabel, QMainWindow, QMessageBox, QSplitter,
-                               QVBoxLayout, QWidget)
+                               QLabel, QMainWindow, QMessageBox,
+                               QProgressDialog, QSplitter, QVBoxLayout,
+                               QWidget)
 
 import glotlib2.pyside6
 
@@ -38,6 +39,7 @@ ORG_NAME          = 'Phase Sensors'
 ORG_DOMAIN        = 'phasesensors.com'
 UPDATE_PERIOD_MS  = 50
 STATUS_PERIOD_MS  = 1000
+SAVE_POLL_MS      = 200
 ABOUT_ICON_SIZE   = 64
 
 
@@ -350,16 +352,60 @@ class MainWindow(QMainWindow):
     def shutdown(self):
         '''
         Stops the updates and the tare animation, then the scanner and every
-        sensor thread.  Safe to call more than once.
+        sensor thread, and closes the recorders, which go on sending what
+        they hold (see wait_for_recorders()).  Safe to call more than once.
         '''
         self.timer.stop()
         self.status_timer.stop()
         self.plots.shutdown()
         self.monitor.shutdown()
+        for rec in self.recorders.values():
+            rec.close()
 
     def closeEvent(self, event):
         self.shutdown()
         event.accept()
+
+
+def wait_for_recorders(recorders, poll_ms=SAVE_POLL_MS, offscreen=False):
+    '''
+    Once the recorders are closed, waits while they send the readings they
+    hold, in a window saying so, unless they have nothing left to send.  A
+    server's write throttle can make this take as long as the throttle
+    period, and a server that's gone would never finish, so the user can
+    quit without waiting.  Returns True if every reading was sent.
+    offscreen keeps the window off the screen, for tests.
+    '''
+    def left():
+        return sum(r.closing() for r in recorders)
+
+    if not left():
+        return True
+
+    dialog = QProgressDialog('', 'Quit Without Saving', 0, 0)
+    dialog.setWindowTitle(APP_NAME)
+    dialog.setMinimumDuration(0)
+    if offscreen:
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+
+    def show(n):
+        dialog.setLabelText('Saving recorded readings from %u sensor%s...'
+                            % (n, '' if n == 1 else 's'))
+
+    def poll():
+        n = left()
+        if n:
+            show(n)
+        else:
+            dialog.done(1)
+
+    show(left())
+    timer = QTimer(dialog)
+    timer.timeout.connect(poll)
+    timer.start(poll_ms)
+    dialog.exec()
+    timer.stop()
+    return not left()
 
 
 def parse_args(argv=None):
@@ -435,8 +481,11 @@ def main(argv=None):
         # Quitting doesn't always close the window first.  No sensor thread
         # may still be running when the interpreter shuts down (the threads
         # aren't daemons, so it would hang), and the window must be
-        # destroyed while the QApplication still exists.
+        # destroyed while the QApplication still exists.  The recorders'
+        # threads are PushQueue's daemons, which would just be cut off, so
+        # give them the chance to finish.
         w.shutdown()
+        wait_for_recorders(w.recorders.values())
         w.deleteLater()
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     return rc

@@ -5,12 +5,13 @@ import io
 import unittest
 from unittest import mock
 
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtWidgets import QApplication
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
-from xtalx.tools.p_sensor.xtalx_monitor_app.app import (APP_NAME, MainWindow,
-                                                        parse_args)
+from xtalx.tools.p_sensor.xtalx_monitor_app import settings
+from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
+    APP_NAME, MainWindow, parse_args, wait_for_recorders)
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import HISTORY_RATE_HZ
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import MSAA
 
@@ -116,6 +117,7 @@ class TestMain(unittest.TestCase):
                        calls.init_backend),
         )
         calls.QApplication.return_value.exec.return_value = 0
+        calls.MainWindow.return_value.recorders = {}
         with contextlib.ExitStack() as stack:
             for p in patches:
                 stack.enter_context(p)
@@ -134,6 +136,7 @@ class TestMain(unittest.TestCase):
         '''
         calls = mock.Mock()
         calls.QApplication.return_value.exec.return_value = 0
+        calls.MainWindow.return_value.recorders = {}
         with contextlib.ExitStack() as stack:
             for target in ('QApplication', 'MainWindow', 'QIcon'):
                 stack.enter_context(mock.patch.object(
@@ -153,3 +156,57 @@ class TestMain(unittest.TestCase):
         calls = self.run_main(['--msaa', '0'])
         calls.init_backend.assert_called_once_with(msaa=None)
         self.assertEqual(calls.MainWindow.call_args.kwargs['msaa'], 0)
+
+
+class ClosingRecorder:
+    '''
+    A recorder whose closed queues finish one per closing() call after the
+    first `delay` calls.
+    '''
+    def __init__(self, n, delay=0):
+        self.n     = n
+        self.delay = delay
+
+    def closing(self):
+        if self.delay:
+            self.delay -= 1
+        elif self.n:
+            self.n -= 1
+        return self.n
+
+
+class TestWaitForRecorders(unittest.TestCase):
+    def setUp(self):
+        get_app()
+
+    def test_nothing_to_wait_for(self):
+        with mock.patch.object(app_module, 'QProgressDialog') as dialog:
+            self.assertTrue(wait_for_recorders([ClosingRecorder(0)]))
+            dialog.assert_not_called()
+
+    def test_waits_until_sent(self):
+        recs = [ClosingRecorder(2, delay=3), ClosingRecorder(1)]
+        self.assertTrue(wait_for_recorders(recs, poll_ms=1, offscreen=True))
+        self.assertEqual([r.n for r in recs], [0, 0])
+
+    def test_quit_without_saving(self):
+        rec = ClosingRecorder(1, delay=10 ** 9)
+
+        def cancel():
+            for w in QApplication.topLevelWidgets():
+                if isinstance(w, app_module.QProgressDialog):
+                    w.cancel()
+
+        QTimer.singleShot(50, cancel)
+        self.assertFalse(wait_for_recorders([rec], poll_ms=5,
+                                            offscreen=True))
+
+    def test_shutdown_closes_recorders(self):
+        w = MainWindow(scan_usb=False)
+        w._recording_changed(settings.LOCAL,
+                             settings.DestinationSettings(True))
+        w.recorders['local'].set_enabled(True)
+        w.shutdown()
+        self.assertFalse(w.recorders['local'].enabled)
+        w.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
