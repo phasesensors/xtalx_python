@@ -100,6 +100,47 @@ class TestSensorEntry(unittest.TestCase):
         self.assertFalse(self.entry.connected)
 
 
+class ListRecorder:
+    def __init__(self):
+        self.records = []
+
+    def record(self, name, point):
+        self.records.append((name, point))
+
+
+class TestRecording(unittest.TestCase):
+    def post(self, kind, **kwargs):
+        rec     = ListRecorder()
+        monitor = Monitor(period=PERIOD, recorders=[rec], **kwargs)
+        sensor  = FixedSensor('S-1', *monitor.polys)
+        entry   = SensorEntry(monitor, 'S-1', sensor, kind=kind)
+        m       = sensor.read_measurement()
+        entry.post(m, 1234)
+        return rec, m
+
+    def test_real_sensor(self):
+        rec, m = self.post(model.KIND_XHTISS)
+        self.assertEqual(rec.records,
+                         [('S-1', m.to_combined_stsdb_point(1234))])
+
+    def test_fake_sensor_not_recorded(self):
+        rec, _ = self.post(model.KIND_FAKE)
+        self.assertEqual(rec.records, [])
+
+    def test_fake_sensor_recorded_if_asked(self):
+        rec, _ = self.post(model.KIND_FAKE, record_fakes=True)
+        self.assertEqual([(n, p['time_ns']) for n, p in rec.records],
+                         [('S-1', 1234)])
+
+    def test_every_recorder(self):
+        recs    = [ListRecorder(), ListRecorder()]
+        monitor = Monitor(period=PERIOD, recorders=recs)
+        sensor  = FixedSensor('S-1', *monitor.polys)
+        entry   = SensorEntry(monitor, 'S-1', sensor, kind=model.KIND_XTI)
+        entry.post(sensor.read_measurement())
+        self.assertEqual([len(r.records) for r in recs], [1, 1])
+
+
 class TestFakeHistory(unittest.TestCase):
     def make_monitor(self, **kwargs):
         m = Monitor(period=PERIOD, seed=1, **kwargs)

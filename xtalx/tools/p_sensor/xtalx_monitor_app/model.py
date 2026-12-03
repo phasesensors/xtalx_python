@@ -233,7 +233,7 @@ class SensorEntry:
     def post(self, m, time_ns=None):
         '''
         Queues a Measurement from the reading thread, taken at time_ns
-        (by default m.time_ns).
+        (by default m.time_ns), and hands it to the monitor's recorders.
         '''
         if time_ns is None:
             time_ns = m.time_ns
@@ -241,6 +241,7 @@ class SensorEntry:
                    _nan(m.temp_c), _nan(m.pressure_freq), _nan(m.temp_freq))
         with self.lock:
             self.pending.append(s)
+        self.monitor.record(self, m, time_ns)
 
     def post_gap(self):
         with self.lock:
@@ -272,6 +273,8 @@ class Monitor:
     can't be disconnected or removed.  Fake sensors are named FAKE-1,
     FAKE-2, ... in the order they are added, and names are never reused.
     Each starts with history_secs of fake history (see fake_history()).
+    Every reading of a real sensor goes to each of recorders (see the
+    recorder module), and of a fake one too if record_fakes.
     The controller is polled from its sensor's thread, just before that
     thread reads the sensor, so that one sensor is never read from two
     threads at once (FakeSensor.time_ns_increasing() isn't thread-safe).
@@ -301,10 +304,13 @@ class Monitor:
                  make_spia=xtalx.spi_adapter.SPIA,
                  make_prober=xtalx.p_sensor.XHTISSProber,
                  make_xhtiss=xtalx.p_sensor.XHTISS, claim=claim_interfaces,
-                 dispose=usb.util.dispose_resources):
+                 dispose=usb.util.dispose_resources, recorders=(),
+                 record_fakes=False):
         self.period            = period
         self.rng               = random.Random(seed)
         self.history_secs      = history_secs
+        self.recorders         = list(recorders)
+        self.record_fakes      = record_fakes
         self.polys             = make_fake_polynomials(full_scale_psi)
         self.t0_ns             = time.time_ns()
         self.vessel            = PressureVessel()
@@ -338,6 +344,17 @@ class Monitor:
         # USB addresses the scanner failed to identify or open, so that each
         # failure is reported only once.  Only the scanner thread uses it.
         self.scan_failed = set()
+
+    def record(self, entry, m, time_ns):
+        '''
+        Hands a sensor's Measurement, taken at time_ns, to the recorders.
+        Called from the sensor's reading thread.
+        '''
+        if not self.recorders or not (entry.is_real or self.record_fakes):
+            return
+        point = m.to_combined_stsdb_point(time_ns)
+        for r in self.recorders:
+            r.record(entry.name, point)
 
     def ns_to_t(self, time_ns):
         return (time_ns - self.t0_ns) / 1e9
