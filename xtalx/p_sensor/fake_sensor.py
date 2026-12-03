@@ -58,6 +58,26 @@ class Measurement:
         self.pressure_freq = pressure_freq
         self.temp_freq     = temp_freq
 
+    def to_combined_stsdb_point(self, time_ns=None):
+        '''
+        Returns the Measurement as a simple_tsdb point, in the same form as
+        a real sensor's xti.Measurement.to_combined_stsdb_point(), taken at
+        time_ns (by default the Measurement's time).  A simulated sensor has
+        no low-resolution readings, so those fields are None, as are any
+        out-of-range values.
+        '''
+        return {
+            'time_ns'                : time_ns or self.time_ns,
+            'pressure_psi'           : self.pressure_psi,
+            'temp_c'                 : self.temp_c,
+            'pressure_freq_hz'       : self.pressure_freq,
+            'temp_freq_hz'           : self.temp_freq,
+            'lores_pressure_psi'     : None,
+            'lores_temp_c'           : None,
+            'lores_pressure_freq_hz' : None,
+            'lores_temp_freq_hz'     : None,
+        }
+
 
 def _invert_poly(coefs, value, domain, window=(-1, 1)):
     '''

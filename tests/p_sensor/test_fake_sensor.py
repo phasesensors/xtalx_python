@@ -1,11 +1,13 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
+import types
 import unittest
 from unittest import mock
 
 from xtalx.p_sensor import (FakeSensor, StaticFakeSensor,
                             make_fake_polynomials)
-from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
+from xtalx.p_sensor import xti
+from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI, Measurement
 from xtalx.tools.math import PolynomialFit1D, PolynomialFit2D
 
 
@@ -380,3 +382,31 @@ class TestFakeSensor(unittest.TestCase):
         m = s.read_measurement()
         self.assertClose(m.temp_c, 60)
         self.assertClose(m.pressure_psi, 4321)
+
+
+class TestStsdbPoint(unittest.TestCase):
+    def test_point(self):
+        m = Measurement(None, 1000, 14.5, 21.5, 50000.0, 262000.0)
+        self.assertEqual(m.to_combined_stsdb_point(), {
+            'time_ns'                : 1000,
+            'pressure_psi'           : 14.5,
+            'temp_c'                 : 21.5,
+            'pressure_freq_hz'       : 50000.0,
+            'temp_freq_hz'           : 262000.0,
+            'lores_pressure_psi'     : None,
+            'lores_temp_c'           : None,
+            'lores_pressure_freq_hz' : None,
+            'lores_temp_freq_hz'     : None,
+        })
+        self.assertEqual(m.to_combined_stsdb_point(2000)['time_ns'], 2000)
+
+    def test_same_fields_as_real_sensors(self):
+        # Recorded alongside real sensors' points, in the same measurement.
+        real = types.SimpleNamespace(
+            pressure_psi=1, temp_c=2, pressure_freq=3, temp_freq=4,
+            lores_pressure_psi=5, lores_temp_c=6, lores_pressure_freq=7,
+            lores_temp_freq=8)
+        fake = Measurement(None, 1000, None, None, None, None)
+        self.assertEqual(
+            set(fake.to_combined_stsdb_point()),
+            set(xti.Measurement.to_combined_stsdb_point(real, 1000)))
