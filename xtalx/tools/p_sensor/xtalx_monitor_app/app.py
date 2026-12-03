@@ -77,6 +77,17 @@ class MainWindow(QMainWindow):
         prefs.setMenuRole(QAction.MenuRole.PreferencesRole)
         prefs.setShortcut(QKeySequence.StandardKey.Preferences)
         prefs.triggered.connect(self._show_settings)
+        # The platform's Close key (Command-W on macOS, Ctrl+W elsewhere)
+        # closes whichever window is in front, the Settings dialog or this
+        # one; closing this one quits, as for any single-window app.  One
+        # application-wide action does both: on macOS the menu bar is
+        # shared by every window, so a shortcut of the dialog's own would
+        # clash with it.
+        close = QAction('Close Window', self)
+        close.setShortcut(QKeySequence.StandardKey.Close)
+        close.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+        close.triggered.connect(self._close_window)
+        self.menuBar().addMenu('&File').addAction(close)
         self.menuBar().addMenu('&Edit').addAction(prefs)
         self.menuBar().addMenu('&Help').addAction(about)
 
@@ -161,6 +172,11 @@ class MainWindow(QMainWindow):
         self.status_timer.start(STATUS_PERIOD_MS)
         self._update_recording_status()
         self._update_activity()
+
+    def _close_window(self):
+        w = QApplication.activeWindow()
+        if w is not None:
+            w.close()
 
     # Recording.
     def _show_settings(self):

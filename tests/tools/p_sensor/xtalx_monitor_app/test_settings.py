@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from PySide6.QtCore import QEvent, QSettings
-from PySide6.QtGui import QFontMetricsF
+from PySide6.QtCore import QEvent, QSettings, Qt
+from PySide6.QtGui import QAction, QFontMetricsF, QKeySequence
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import settings
@@ -316,6 +316,44 @@ class TestMainWindowRecording(unittest.TestCase):
         self.assertIsNone(w.checkers['local'].client)
         with mock.patch.object(Recorder, 'closing', return_value=0):
             self.assertEqual(w.reachable_recorders(), [])
+
+    def close_action(self, w):
+        acts = [a for a in w.findChildren(QAction)
+                if a.text() == 'Close Window']
+        self.assertEqual(len(acts), 1)
+        return acts[0]
+
+    def test_close_window_action(self):
+        w   = self.make_window()
+        act = self.close_action(w)
+        self.assertEqual(act.shortcut(),
+                         QKeySequence(QKeySequence.StandardKey.Close))
+        self.assertEqual(act.shortcutContext(),
+                         Qt.ShortcutContext.ApplicationShortcut)
+
+    def test_close_closes_front_window(self):
+        w = self.make_window()
+        w._show_settings()
+        dialog = w.settings_dialog
+        self.addCleanup(dialog.close)
+        act = self.close_action(w)
+        with mock.patch.object(QApplication, 'activeWindow',
+                               return_value=dialog):
+            act.trigger()
+        self.assertFalse(dialog.isVisible())
+        self.assertTrue(w.timer.isActive())
+
+        # The main window: closing it shuts the monitor down.
+        with mock.patch.object(QApplication, 'activeWindow', return_value=w):
+            act.trigger()
+        self.assertFalse(w.timer.isActive())
+
+    def test_close_with_no_window(self):
+        w = self.make_window()
+        with mock.patch.object(QApplication, 'activeWindow',
+                               return_value=None):
+            self.close_action(w).trigger()
+        self.assertTrue(w.timer.isActive())
 
     def test_no_default_or_close_button(self):
         w = self.make_window()
