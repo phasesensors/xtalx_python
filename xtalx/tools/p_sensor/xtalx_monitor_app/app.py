@@ -87,8 +87,14 @@ class MainWindow(QMainWindow):
         close.setShortcut(QKeySequence.StandardKey.Close)
         close.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
         close.triggered.connect(self._close_window)
-        self.menuBar().addMenu('&File').addAction(close)
-        self.menuBar().addMenu('&Edit').addAction(prefs)
+        # Settings... goes in the File menu, not an Edit menu of its own:
+        # once Qt has moved it out on macOS, AppKit fills any menu titled
+        # Edit with its own items (Emoji & Symbols, AutoFill, Dictation),
+        # and Qt shows the menu again the next time it rebuilds the menu
+        # bar, e.g. when the Settings dialog closes.
+        file_menu = self.menuBar().addMenu('&File')
+        file_menu.addAction(prefs)
+        file_menu.addAction(close)
         self.menuBar().addMenu('&Help').addAction(about)
 
         # Recording, as last saved in qsettings (if None, nothing is saved

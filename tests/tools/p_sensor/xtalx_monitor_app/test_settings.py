@@ -331,6 +331,15 @@ class TestMainWindowRecording(unittest.TestCase):
         self.assertEqual(act.shortcutContext(),
                          Qt.ShortcutContext.ApplicationShortcut)
 
+    def test_menus(self):
+        # No Edit menu: on macOS, AppKit would fill it with items of its
+        # own and Qt would show it.
+        w = self.make_window()
+        menus = {a.text(): a.menu() for a in w.menuBar().actions()}
+        self.assertEqual(list(menus), ['&File', '&Help'])
+        self.assertEqual([a.text() for a in menus['&File'].actions()],
+                         ['Settings...', 'Close Window'])
+
     def test_close_closes_front_window(self):
         w = self.make_window()
         w._show_settings()
