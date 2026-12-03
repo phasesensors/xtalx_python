@@ -85,7 +85,8 @@ class TestRegistry(unittest.TestCase):
                 daemons.all_daemons(('fake_m1',))
 
     def test_provided(self):
-        self.assertEqual(daemons.all_daemons(), [])
+        names = [d.name for d in daemons.all_daemons()]
+        self.assertEqual(names, ['monitor-local', 'monitor-reflector'])
 
 
 class TestSelect(unittest.TestCase):

@@ -36,7 +36,9 @@ __all__ = ['LOGS_DIR', 'NOT_CHECKED', 'XTALX_PRIV_DIR', 'Backend', 'Daemon',
 
 
 # Modules that provide daemons, each with a list of Daemons named DAEMONS.
-DAEMON_MODULES = ()
+DAEMON_MODULES = (
+    'xtalx.tools.p_sensor.xtalx_monitor_app.daemons',
+)
 
 
 def backend():
