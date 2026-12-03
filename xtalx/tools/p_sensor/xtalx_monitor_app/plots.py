@@ -6,6 +6,7 @@ The plots, in one glotlib2 context.
 Everything here runs in the Qt main thread; glotlib2 defers the GPU uploads
 to the next paint.
 '''
+import datetime
 import math
 import time
 
@@ -63,6 +64,18 @@ MODES = {
                   PlotSpec('temp_freq', 'Temperature Frequency (Hz)',
                            '%.4f Hz', (261000, 263000))),
 }
+
+
+def wall_time_text(t0_ns, t):
+    '''
+    Returns the local date and time t seconds after t0_ns (nanoseconds
+    since the epoch), to the tenth of a second, as "YYYY-MM-DD
+    HH:MM:SS.s".  It rounds first, so 59.96 s shows as the next minute.
+    '''
+    tenths      = round(t0_ns / 1e8 + t * 10)
+    secs, tenth = divmod(tenths, 10)
+    return '%s.%d' % (datetime.datetime.fromtimestamp(secs)
+                      .strftime('%Y-%m-%d %H:%M:%S'), tenth)
 
 
 def y_range(vertices, l, r):
@@ -133,8 +146,10 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     M_L, M_R, M_B, M_T = 90, 14, 44, 14
     GAP_Y              = 54
 
-    def __init__(self, msaa=MSAA):
+    def __init__(self, msaa=MSAA, t0_ns=None):
         QObject.__init__(self)
+        # The time that x = 0 stands for, in nanoseconds since the epoch.
+        self.t0_ns     = time.time_ns() if t0_ns is None else t0_ns
         self.widget    = glotlib2.pyside6.GLWidgetFocusable(msaa or None,
                                                             delegate=self)
         self.ctx       = self.widget.ctx
@@ -563,8 +578,9 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         for p in shown:
             self.vlines[p].set_x_data(fx)
             self.vlines[p].show()
-        self.mouse_data.emit('Time = %.1f s    %s = %.4f'
-                             % (fx, self._y_label(plot), fy))
+        self.mouse_data.emit('Time = %s (%.1f s)    %s = %.4f'
+                             % (wall_time_text(self.t0_ns, fx), fx,
+                                self._y_label(plot), fy))
 
     def handle_plot_view_moved(self, plot):
         self.views[plot] = (plot.y_axis.min, plot.y_axis.max)

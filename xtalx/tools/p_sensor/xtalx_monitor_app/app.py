@@ -121,7 +121,7 @@ class MainWindow(QMainWindow):
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
                                      record_fakes=fake_support)
-        self.plots   = PlotPanel(msaa=msaa)
+        self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns)
         self.sensors = SensorListPanel(can_add=fake_support)
         self.ctl     = ControllerPanel() if fake_support else None
 

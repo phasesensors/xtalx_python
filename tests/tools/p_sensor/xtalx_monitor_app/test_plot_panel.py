@@ -1,12 +1,14 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
+import calendar
+import os
 import time
 import unittest
 from unittest import mock
 
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import (
-    PlotPanel, _fit_limits)
+    PlotPanel, _fit_limits, wall_time_text)
 from xtalx.tools.p_sensor.xtalx_monitor_app.tare import TARE_SECS
 
 from .qt_app import get_app
@@ -26,6 +28,46 @@ class Entry:
 
     def latest(self):
         return self.history[-1]
+
+
+class InUTC(unittest.TestCase):
+    '''
+    Runs its tests with the local time zone set to UTC.
+    '''
+    def setUp(self):
+        old = os.environ.get('TZ')
+        os.environ['TZ'] = 'UTC'
+        time.tzset()
+        self.addCleanup(self.restore_tz, old)
+
+    @staticmethod
+    def restore_tz(old):
+        if old is None:
+            del os.environ['TZ']
+        else:
+            os.environ['TZ'] = old
+        time.tzset()
+
+
+# 2026-12-03 23:59:00 UTC.
+T0_NS = calendar.timegm((2026, 12, 3, 23, 59, 0)) * 10**9
+
+
+class TestWallTimeText(InUTC):
+    def test_times(self):
+        for t, text in ((0, '2026-12-03 23:59:00.0'),
+                        (5.26, '2026-12-03 23:59:05.3'),
+                        (59.94, '2026-12-03 23:59:59.9'),
+                        (59.96, '2026-12-04 00:00:00.0'),
+                        (-0.04, '2026-12-03 23:59:00.0'),
+                        (-0.06, '2026-12-03 23:58:59.9'),
+                        (65000, '2026-12-04 18:02:20.0')):
+            with self.subTest(t=t):
+                self.assertEqual(wall_time_text(T0_NS, t), text)
+
+    def test_start_not_on_a_second(self):
+        self.assertEqual(wall_time_text(T0_NS + 123456789, 0),
+                         '2026-12-03 23:59:00.1')
 
 
 class TestPlotPanel(unittest.TestCase):
@@ -64,6 +106,31 @@ class TestPlotPanel(unittest.TestCase):
         with mock.patch.object(self.pp.ctx, 'mark_dirty') as mark_dirty:
             self.pp.update_readout(self.a)
             mark_dirty.assert_not_called()
+
+    def test_status_line(self):
+        with mock.patch.object(time, 'time_ns', return_value=T0_NS):
+            pp = PlotPanel()
+        self.addCleanup(pp.widget.deleteLater)
+        self.addCleanup(pp.shutdown)
+        self.assertEqual(pp.t0_ns, T0_NS)
+        given = PlotPanel(t0_ns=5)
+        self.addCleanup(given.widget.deleteLater)
+        self.addCleanup(given.shutdown)
+        self.assertEqual(given.t0_ns, 5)
+
+        old = os.environ.get('TZ')
+        os.environ['TZ'] = 'UTC'
+        time.tzset()
+        self.addCleanup(InUTC.restore_tz, old)
+        texts = []
+        pp.mouse_data.connect(texts.append)
+        top = pp.visible_plots()[0]
+        with mock.patch.object(top, 'rmatrixi', 1, create=True), \
+                mock.patch.object(top, 'context_to_data',
+                                  return_value=(65000.04, 13.5)):
+            pp.handle_mouse_moved(top, 10, 10)
+        self.assertEqual(texts, ['Time = 2026-12-04 18:02:20.0 (65000.0 s)'
+                                 '    Pressure (PSI) = 13.5000'])
 
     def test_moves_outside_plots_do_not_redraw(self):
         # Outside every plot the crosshair is already hidden, so moving the
