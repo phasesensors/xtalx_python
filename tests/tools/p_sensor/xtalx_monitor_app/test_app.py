@@ -107,7 +107,7 @@ class TestMain(unittest.TestCase):
         # renames the bundle before the QApplication is created.
         calls = mock.Mock()
         patches = (
-            mock.patch('xtalx.macos.set_bundle_name',
+            mock.patch('xtalx.macos.bundle.set_bundle_name',
                        calls.set_bundle_name),
             mock.patch.object(app_module, 'QApplication',
                               calls.QApplication),
@@ -143,7 +143,8 @@ class TestMain(unittest.TestCase):
                     app_module, target, getattr(calls, target)))
             stack.enter_context(mock.patch('glotlib2.pyside6.init_backend',
                                            calls.init_backend))
-            stack.enter_context(mock.patch('xtalx.macos.set_bundle_name'))
+            stack.enter_context(
+                mock.patch('xtalx.macos.bundle.set_bundle_name'))
             self.assertEqual(app_module.main(argv), 0)
         return calls
 

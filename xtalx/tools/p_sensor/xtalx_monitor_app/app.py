@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout,
 
 import glotlib2.pyside6
 
-from xtalx import macos
+from xtalx.macos import activity, bundle
 
 from . import model, settings
 from .controller_panel import ControllerPanel
@@ -99,7 +99,7 @@ class MainWindow(QMainWindow):
                           self.rec_settings.items() if ds.enabled}
         self.settings_dialog = None
         # While recording, macOS mustn't sleep or nap the monitor.
-        self.activity = macos.Activity('Recording sensor readings')
+        self.activity = activity.Activity('Recording sensor readings')
 
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
@@ -493,7 +493,7 @@ def main(argv=None):
     # (make_app.py); started from a terminal, they show the interpreter's.
     # A framework-build Python (python.org's) runs from its own Python.app,
     # whose name would win in the menu bar, so rename that first.
-    macos.set_bundle_name(APP_NAME)
+    bundle.set_bundle_name(APP_NAME)
     QApplication.setApplicationName(APP_NAME)
     QApplication.setApplicationVersion(version())
     QApplication.setOrganizationName(ORG_NAME)
