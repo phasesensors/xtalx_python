@@ -12,9 +12,10 @@ control the pressure.
 import argparse
 import importlib.metadata
 import sys
+import time
 
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout,
                                QLabel, QMainWindow, QMessageBox, QSplitter,
                                QVBoxLayout, QWidget)
@@ -23,15 +24,20 @@ import glotlib2.pyside6
 
 from xtalx import macos
 
-from . import model
+from . import model, settings
 from .controller_panel import ControllerPanel
 from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
+from .recorder import Recorder
 from .sensor_list import SensorListPanel
+from .settings_dialog import SettingsDialog, stalled
 
 
 APP_NAME          = 'XtalX Monitor'
+ORG_NAME          = 'Phase Sensors'
+ORG_DOMAIN        = 'phasesensors.com'
 UPDATE_PERIOD_MS  = 50
+STATUS_PERIOD_MS  = 1000
 ABOUT_ICON_SIZE   = 64
 
 
@@ -53,19 +59,44 @@ class MainWindow(QMainWindow):
     sensors, vessel and controller don't appear at all, and ctl is None.
     '''
     def __init__(self, nsensors=1, seed=None, scan_usb=True,
-                 fake_support=False, history_secs=0, msaa=MSAA):
+                 fake_support=False, history_secs=0, msaa=MSAA,
+                 qsettings=None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
 
-        # On macOS, Qt moves an action with the About role into the
-        # application menu, as "About XtalX Monitor".
+        # On macOS, Qt moves actions with the About and Preferences roles
+        # into the application menu, as "About XtalX Monitor" and
+        # "Settings...", and hides the menus they leave empty.
         about = QAction('About %s' % APP_NAME, self)
         about.setMenuRole(QAction.MenuRole.AboutRole)
         about.triggered.connect(self._about)
+        prefs = QAction('Settings...', self)
+        prefs.setMenuRole(QAction.MenuRole.PreferencesRole)
+        prefs.setShortcut(QKeySequence.StandardKey.Preferences)
+        prefs.triggered.connect(self._show_settings)
+        self.menuBar().addMenu('&Edit').addAction(prefs)
         self.menuBar().addMenu('&Help').addAction(about)
 
-        self.monitor = model.Monitor(seed=seed, history_secs=history_secs)
+        # Recording, as last saved in qsettings (if None, nothing is saved
+        # and recording starts off).
+        self.qsettings    = qsettings
+        self.recorders    = {}
+        self.rec_settings = {}
+        for dest in settings.DESTINATIONS:
+            ds = (settings.load(qsettings, dest) if qsettings is not None
+                  else settings.DestinationSettings(port=dest.port))
+            rec = Recorder(ds.host, ds.port)
+            rec.set_enabled(ds.enabled)
+            self.recorders[dest.key]    = rec
+            self.rec_settings[dest.key] = ds
+        self.rec_since = {k: time.monotonic() for k, ds in
+                          self.rec_settings.items() if ds.enabled}
+        self.settings_dialog = None
+
+        self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
+                                     recorders=self.recorders.values(),
+                                     record_fakes=fake_support)
         self.plots   = PlotPanel(msaa=msaa)
         self.sensors = SensorListPanel(can_add=fake_support)
         self.ctl     = ControllerPanel() if fake_support else None
@@ -115,6 +146,62 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._update)
         self.timer.start(UPDATE_PERIOD_MS)
+
+        self.rec_label = QLabel()
+        self.statusBar().addPermanentWidget(self.rec_label)
+        self.status_timer = QTimer(self)
+        self.status_timer.timeout.connect(self._update_recording_status)
+        self.status_timer.start(STATUS_PERIOD_MS)
+        self._update_recording_status()
+
+    # Recording.
+    def _show_settings(self):
+        if self.settings_dialog is None:
+            self.settings_dialog = SettingsDialog(
+                [(dest, self.rec_settings[dest.key], self.recorders[dest.key])
+                 for dest in settings.DESTINATIONS], self)
+            self.settings_dialog.changed.connect(self._recording_changed)
+        self.settings_dialog.show()
+        self.settings_dialog.raise_()
+        self.settings_dialog.activateWindow()
+
+    def _recording_changed(self, dest, ds):
+        old = self.rec_settings[dest.key]
+        if ds.enabled and not old.enabled:
+            self.rec_since[dest.key] = time.monotonic()
+        elif not ds.enabled:
+            self.rec_since.pop(dest.key, None)
+        self.rec_settings[dest.key] = ds
+        if self.qsettings is not None:
+            settings.save(self.qsettings, dest, ds)
+        self._update_recording_status()
+
+    def recording_status(self):
+        '''
+        Returns the status bar's recording text, and whether any destination
+        is stuck, for the destinations that are on.
+        '''
+        now   = time.monotonic()
+        names = []
+        stuck = False
+        for dest in settings.DESTINATIONS:
+            if not self.rec_settings[dest.key].enabled:
+                continue
+            since = self.rec_since.get(dest.key)
+            if any(stalled(st, now, since) for st in
+                   self.recorders[dest.key].status().values()):
+                names.append('%s (not writing!)' % dest.short_name)
+                stuck = True
+            else:
+                names.append(dest.short_name)
+        if not names:
+            return 'Not recording', False
+        return 'Recording: %s' % ', '.join(names), stuck
+
+    def _update_recording_status(self):
+        text, stuck = self.recording_status()
+        self.rec_label.setText(text)
+        self.rec_label.setStyleSheet('color: red;' if stuck else '')
 
     # Sensors.
     def _add_sensor(self):
@@ -266,6 +353,7 @@ class MainWindow(QMainWindow):
         sensor thread.  Safe to call more than once.
         '''
         self.timer.stop()
+        self.status_timer.stop()
         self.plots.shutdown()
         self.monitor.shutdown()
 
@@ -330,13 +418,16 @@ def main(argv=None):
     macos.set_bundle_name(APP_NAME)
     QApplication.setApplicationName(APP_NAME)
     QApplication.setApplicationVersion(version())
+    QApplication.setOrganizationName(ORG_NAME)
+    QApplication.setOrganizationDomain(ORG_DOMAIN)
     app = QApplication([APP_NAME] + qt_args)
     # The Dock and window icon.
     app.setWindowIcon(QIcon(ICON_PNG))
     w   = MainWindow(nsensors=args.sensors, seed=args.seed,
                      scan_usb=not args.no_usb,
                      fake_support=args.enable_fake_support,
-                     history_secs=args.history, msaa=args.msaa)
+                     history_secs=args.history, msaa=args.msaa,
+                     qsettings=QSettings())
     try:
         w.show()
         rc = app.exec()
