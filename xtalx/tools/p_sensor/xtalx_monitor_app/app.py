@@ -376,7 +376,7 @@ class MainWindow(QMainWindow):
         for rec in self.recorders.values():
             rec.close()
         for checker in self.checkers.values():
-            checker.wait()
+            checker.close()
         self.activity.end()
 
     def reachable_recorders(self):
@@ -390,7 +390,7 @@ class MainWindow(QMainWindow):
         for k in pending:
             self.checkers[k].start()
         for k in pending:
-            self.checkers[k].wait()
+            self.checkers[k].close()
         return [self.recorders[k] for k in pending
                 if self.checkers[k].result() is None]
 

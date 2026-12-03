@@ -253,51 +253,141 @@ class TestCheckConnection(unittest.TestCase):
         client.close.assert_called_once_with()
 
 
+class FakeClient:
+    '''
+    A connection to a stand-in server: answers while server.up, and counts
+    the requests it gets.
+    '''
+    def __init__(self, server):
+        self.server = server
+        self.closed = False
+
+    def _request(self, what):
+        assert not self.closed
+        self.server.requests.append(what)
+        if not self.server.up:
+            raise ConnectionClosedException()
+
+    def get_version_info(self):
+        self._request('version')
+
+    def get_schema(self, database, measurement):
+        self._request('schema %s/%s' % (database, measurement))
+
+    def close(self):
+        self.closed = True
+
+
+class FakeServer:
+    '''
+    Stands in for open_client(): makes FakeClients while up, refuses
+    connections while refuse is set, and counts connections.
+    '''
+    def __init__(self):
+        self.up       = True
+        self.refuse   = False
+        self.connects = []
+        self.clients  = []
+        self.requests = []
+        self.gate     = threading.Event()
+        self.gate.set()
+
+    def connect(self, host, port):
+        self.gate.wait()
+        self.connects.append((host, port))
+        if self.refuse:
+            raise ConnectionRefusedError(61, 'Connection refused')
+        c = FakeClient(self)
+        self.clients.append(c)
+        return c
+
+
 class TestConnectionChecker(unittest.TestCase):
     def setUp(self):
-        self.rec    = Recorder('127.0.0.1', 4000)
-        self.gate   = threading.Event()
-        self.calls  = []
-        self.answer = None
-
-        def check(host, port, reflector):
-            self.calls.append((host, port, reflector))
-            self.gate.wait()
-            return self.answer
-
-        self.checker = ConnectionChecker(self.rec, True, check=check)
+        self.rec     = Recorder('127.0.0.1', 4000)
+        self.server  = FakeServer()
+        self.checker = ConnectionChecker(self.rec, True,
+                                         connect=self.server.connect)
         self.addCleanup(self.finish)
 
     def finish(self):
-        self.gate.set()
+        self.server.gate.set()
+        self.checker.close()
+
+    def check(self):
+        self.checker.start()
         self.checker.wait()
+        return self.checker.result()
 
     def test_check(self):
         self.assertEqual(self.checker.result(), CHECKING)
         self.assertIsNone(self.checker.age())
+        self.server.gate.clear()
         self.checker.start()
         self.checker.start()
         self.assertTrue(self.checker.running())
-        self.gate.set()
+        self.server.gate.set()
         self.checker.wait()
-        self.assertEqual(self.calls, [('127.0.0.1', 4000, True)])
         self.assertIsNone(self.checker.result())
         self.assertLess(self.checker.age(), 5)
+        self.assertEqual(self.server.connects, [('127.0.0.1', 4000)])
+        self.assertEqual(self.server.requests,
+                         ['schema sensor_data/xtalx_data'])
 
-    def test_error(self):
-        self.answer = 'Connection refused'
-        self.gate.set()
-        self.checker.start()
-        self.checker.wait()
-        self.assertEqual(self.checker.result(), 'Connection refused')
+    def test_server_asked_for_version(self):
+        checker = ConnectionChecker(self.rec, False,
+                                    connect=self.server.connect)
+        checker.start()
+        checker.close()
+        self.assertEqual(self.server.requests, ['version'])
 
-    def test_new_address_needs_new_check(self):
-        self.gate.set()
-        self.checker.start()
-        self.checker.wait()
+    def test_reuses_connection(self):
+        for _ in range(3):
+            self.assertIsNone(self.check())
+        self.assertEqual(len(self.server.connects), 1)
+        self.assertEqual(len(self.server.requests), 3)
+
+    def test_reconnects_when_connection_fails(self):
+        self.check()
+        old = self.server.clients[0]
+        # The server restarted: the old connection fails, a new one works.
+        self.server.clients[0].server = FakeServer()
+        self.server.clients[0].server.up = False
+        self.assertIsNone(self.check())
+        self.assertTrue(old.closed)
+        self.assertEqual(len(self.server.connects), 2)
+
+    def test_server_down(self):
+        self.check()
+        self.server.up     = False
+        self.server.refuse = True
+        self.assertEqual(self.check(), '[Errno 61] Connection refused')
+        self.assertTrue(self.server.clients[0].closed)
+        self.assertIsNone(self.checker.client)
+        # Back up: a fresh connection.
+        self.server.up     = True
+        self.server.refuse = False
+        self.assertIsNone(self.check())
+        self.assertEqual(len(self.server.connects), 3)
+
+    def test_no_answer_on_new_connection(self):
+        self.server.up = False
+        self.assertEqual(self.check(), 'Connection closed')
+        self.assertTrue(self.server.clients[0].closed)
+        self.assertIsNone(self.checker.client)
+
+    def test_new_address(self):
+        self.check()
         self.rec.set_address('127.0.0.1', 4100)
         self.assertEqual(self.checker.result(), CHECKING)
-        self.checker.start()
-        self.checker.wait()
-        self.assertIsNone(self.checker.result())
-        self.assertEqual(self.calls[-1], ('127.0.0.1', 4100, True))
+        self.assertIsNone(self.check())
+        self.assertTrue(self.server.clients[0].closed)
+        self.assertEqual(self.server.connects,
+                         [('127.0.0.1', 4000), ('127.0.0.1', 4100)])
+
+    def test_close(self):
+        self.check()
+        self.checker.close()
+        self.assertTrue(self.server.clients[0].closed)
+        self.assertIsNone(self.checker.client)
+        self.checker.close()

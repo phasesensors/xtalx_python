@@ -302,11 +302,18 @@ class TestMainWindowRecording(unittest.TestCase):
 
     def test_reachable_recorders(self):
         w = self.make_window()
-        for dest, err in ((LOCAL, None), (REFLECTOR, 'Connection refused')):
-            w.checkers[dest.key].check = (
-                lambda host, port, reflector, err=err: err)
+        client = mock.Mock()
+
+        def refuse(_host, _port):
+            raise ConnectionRefusedError(61, 'Connection refused')
+
+        w.checkers['local'].connect     = lambda _host, _port: client
+        w.checkers['reflector'].connect = refuse
         with mock.patch.object(Recorder, 'closing', return_value=1):
             self.assertEqual(w.reachable_recorders(), [w.recorders['local']])
+        # The connections the checks made are closed.
+        client.close.assert_called_once_with()
+        self.assertIsNone(w.checkers['local'].client)
         with mock.patch.object(Recorder, 'closing', return_value=0):
             self.assertEqual(w.reachable_recorders(), [])
 

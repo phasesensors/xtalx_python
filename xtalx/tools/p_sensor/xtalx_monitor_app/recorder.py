@@ -57,29 +57,50 @@ def error_text(e):
     return str(e) or type(e).__name__
 
 
+def open_client(host, port, timeout=CHECK_TIMEOUT):
+    '''
+    Returns a simple_tsdb Client connected to host:port, giving up after
+    timeout seconds to connect, and with that timeout on its socket so
+    that requests give up too.  It's a connection of its own: a
+    PushQueue's client can only be used from the queue's thread.
+    '''
+    # Client has no timeouts of its own: connect once with one, so that an
+    # unreachable host fails quickly, then give its socket one.
+    socket.create_connection((host, port), timeout=timeout).close()
+    c = simple_tsdb.Client(host, port)
+    c.connect()
+    try:
+        c.conn.socket.settimeout(timeout)
+    except Exception:
+        c.close()
+        raise
+    return c
+
+
+def ask(client, reflector):
+    '''
+    Asks the simple_tsdb server (or, if reflector, the tsdbreflector) on
+    client whether it's there, raising an exception if it doesn't answer.
+    A server is asked for its version; a reflector doesn't answer that, so
+    it's asked for the schema of the measurement the monitor records to,
+    which also checks that the measurement exists.
+    '''
+    if reflector:
+        client.get_schema(DATABASE, MEASUREMENT)
+    else:
+        client.get_version_info()
+
+
 def check_connection(host, port, reflector, timeout=CHECK_TIMEOUT):
     '''
     Returns None if the simple_tsdb server (or, if reflector, the
-    tsdbreflector) at host:port answers, or a description of what went
-    wrong.  A server is asked for its version; a reflector doesn't answer
-    that, so it's asked for the schema of the measurement the monitor
-    records to, which also checks that the measurement exists.  It uses a
-    connection of its own, as a PushQueue's client can only be used from
-    the queue's thread, and gives up after timeout seconds to connect and
-    as long again to answer.
+    tsdbreflector) at host:port answers, on a connection of its own, or a
+    description of what went wrong.  See open_client() and ask().
     '''
     try:
-        # Client has no timeouts of its own: connect once with one, so that
-        # an unreachable host fails quickly, then give its socket one.
-        socket.create_connection((host, port), timeout=timeout).close()
-        c = simple_tsdb.Client(host, port)
-        c.connect()
+        c = open_client(host, port, timeout)
         try:
-            c.conn.socket.settimeout(timeout)
-            if reflector:
-                c.get_schema(DATABASE, MEASUREMENT)
-            else:
-                c.get_version_info()
+            ask(c, reflector)
         finally:
             c.close()
     except Exception as e:  # pylint: disable=broad-exception-caught
@@ -95,16 +116,24 @@ class ConnectionChecker:
     Checks whether a Recorder's server (or reflector) answers, in a thread
     of its own so that nothing waits for it.  start() starts a check of the
     recorder's current address unless one is running; result() gives the
-    last check's outcome; wait() waits for a running check to finish.
-    Called from one thread (the GUI's).  check is check_connection(), or a
-    stand-in for tests.
+    last check's outcome; wait() waits for a running check to finish;
+    close() closes its connection.  Called from one thread (the GUI's).
+
+    It keeps the connection a check last got an answer on, and asks again
+    on it, connecting afresh only if that fails or the address has
+    changed: a server logs every connection, so a new one every few
+    seconds would fill its log.  Only one check runs at a time, so the
+    connection is never used by two threads at once.  connect is
+    open_client(), or a stand-in for tests.
     '''
-    def __init__(self, recorder, reflector, check=check_connection):
+    def __init__(self, recorder, reflector, connect=open_client):
         self.recorder   = recorder
         self.reflector  = reflector
-        self.check      = check
+        self.connect    = connect
         self.lock       = threading.Lock()
         self.thread     = None
+        self.client     = None
+        self.client_at  = None
         self.address    = None
         self.error      = None
         self.checked_at = None
@@ -120,8 +149,46 @@ class ConnectionChecker:
                                        name='ConnectionChecker')
         self.thread.start()
 
+    def _close_client(self):
+        if self.client is not None:
+            try:
+                self.client.close()
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+            self.client    = None
+            self.client_at = None
+
+    def _check(self, host, port):
+        '''
+        Returns None if the server at host:port answers, else what went
+        wrong, keeping the connection it answered on.  Runs on the check's
+        thread.
+        '''
+        if self.client is not None and self.client_at == (host, port):
+            try:
+                ask(self.client, self.reflector)
+                return None
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+        self._close_client()
+        try:
+            client = self.connect(host, port)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            return error_text(e)
+        try:
+            ask(client, self.reflector)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            try:
+                client.close()
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+            return error_text(e)
+        self.client    = client
+        self.client_at = (host, port)
+        return None
+
     def _run(self, host, port):
-        error = self.check(host, port, self.reflector)
+        error = self._check(host, port)
         with self.lock:
             self.address    = (host, port)
             self.error      = error
@@ -130,6 +197,13 @@ class ConnectionChecker:
     def wait(self):
         if self.thread is not None:
             self.thread.join()
+
+    def close(self):
+        '''
+        Waits for any check to finish and closes the connection.
+        '''
+        self.wait()
+        self._close_client()
 
     def result(self):
         '''
