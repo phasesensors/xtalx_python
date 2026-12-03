@@ -27,8 +27,12 @@ from .tare import TareAnimation, animated_shift, tare_value, view_at
 # that fills its plot.
 MSAA = 4
 
-# While following, the plots show this many seconds up to the newest data.
+# While following, the plots show this many seconds up to the newest data,
+# and then a gap of FOLLOW_PAD times that, so it's clear the data shown is
+# up to date.  glotlib2 snaps to 1.05 times the data's span, leaving 2.5%
+# of it each side; following leaves the same.
 FOLLOW_SECS = 300
+FOLLOW_PAD  = 0.025
 
 CROSSHAIR_COLOR = (0.5, 0.75, 0.5, 1)
 ZERO_COLOR      = (0.85, 0.85, 0.85, 1)
@@ -120,8 +124,9 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     glotlib2 picks from its palette.
 
     The plots follow the newest data, showing the last FOLLOW_SECS seconds
-    and fitting the vertical axes to the visible data, until the user pans,
-    zooms or snaps (space bar) a plot.  Pressing F or Home follows again.
+    with a small gap after them (FOLLOW_PAD) and fitting the vertical axes
+    to the visible data, until the user pans, zooms or snaps (space bar) a
+    plot.  Pressing F or Home follows again.
     Pressing V fits the vertical axis of the plot under the mouse to the
     data in the time span it shows, leaving the time span alone.
 
@@ -183,7 +188,8 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
                 sharex = self.all_plots[0].x_axis if self.all_plots else None
                 b, t   = spec.y_limits
                 p      = self.ctx.add_plot((0.1, 0.1, 0.9, 0.9),
-                                           limits=(0, b, FOLLOW_SECS, t),
+                                           limits=(0, b,
+                                                   self.follow_width(), t),
                                            sharex=sharex)
                 p.set_x_label('Time (s)')
                 p.set_y_label(spec.label)
@@ -343,9 +349,19 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             saved[:] = [None, None]
 
     @staticmethod
-    def _follow_x_limits(t):
-        r = max(t, FOLLOW_SECS)
-        return r - FOLLOW_SECS, r
+    def follow_width():
+        return FOLLOW_SECS * (1 + FOLLOW_PAD)
+
+    @classmethod
+    def _follow_x_limits(cls, t):
+        '''
+        Returns the time span to show while following, at time t: from 0
+        until the data fills FOLLOW_SECS, then the last FOLLOW_SECS of data
+        and the gap after it.
+        '''
+        w = cls.follow_width()
+        r = max(t + FOLLOW_SECS * FOLLOW_PAD, w)
+        return r - w, r
 
     def tick(self, t):
         '''
