@@ -268,6 +268,17 @@ class TestMainWindowRecording(unittest.TestCase):
         self.assertEqual(w.recording_status(),
                          ('Recording: local, off-site', False))
 
+    def test_activity_while_recording(self):
+        w = self.make_window()
+        self.assertFalse(w.activity.held)
+        w._recording_changed(REFLECTOR, DestinationSettings(True))
+        self.assertTrue(w.activity.held)
+        w._recording_changed(REFLECTOR, DestinationSettings(False))
+        self.assertFalse(w.activity.held)
+        w._recording_changed(LOCAL, DestinationSettings(True))
+        w.shutdown()
+        self.assertFalse(w.activity.held)
+
     def test_stuck_status(self):
         w = self.make_window()
         w._recording_changed(LOCAL, DestinationSettings(True))

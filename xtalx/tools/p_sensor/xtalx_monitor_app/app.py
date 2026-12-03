@@ -98,6 +98,8 @@ class MainWindow(QMainWindow):
         self.rec_since = {k: time.monotonic() for k, ds in
                           self.rec_settings.items() if ds.enabled}
         self.settings_dialog = None
+        # While recording, macOS mustn't sleep or nap the monitor.
+        self.activity = macos.Activity('Recording sensor readings')
 
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
@@ -158,6 +160,7 @@ class MainWindow(QMainWindow):
         self.status_timer.timeout.connect(self._update_recording_status)
         self.status_timer.start(STATUS_PERIOD_MS)
         self._update_recording_status()
+        self._update_activity()
 
     # Recording.
     def _show_settings(self):
@@ -181,6 +184,13 @@ class MainWindow(QMainWindow):
         if self.qsettings is not None:
             settings.save(self.qsettings, dest, ds)
         self._update_recording_status()
+        self._update_activity()
+
+    def _update_activity(self):
+        if any(ds.enabled for ds in self.rec_settings.values()):
+            self.activity.begin()
+        else:
+            self.activity.end()
 
     def recording_status(self):
         '''
@@ -367,6 +377,7 @@ class MainWindow(QMainWindow):
             rec.close()
         for checker in self.checkers.values():
             checker.wait()
+        self.activity.end()
 
     def reachable_recorders(self):
         '''
