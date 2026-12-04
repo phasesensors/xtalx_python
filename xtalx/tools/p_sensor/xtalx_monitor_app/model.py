@@ -208,6 +208,12 @@ class SensorEntry:
 
     history is only touched by the thread that calls drain() (the GUI);
     the reading thread only appends to pending, under the lock.
+
+    Its readings and gaps never go back in time: each is stamped at least
+    1 ns after the one before (last_ns), however its reader stamped it.  A
+    reader keeps its own stamps increasing, but a sensor that reconnects
+    gets a new reader, and the clock may have been set back meanwhile; the
+    plots' series and simple_tsdb both refuse times that go backwards.
     '''
     def __init__(self, monitor, name, sensor, kind=KIND_FAKE):
         self.monitor   = monitor
@@ -221,6 +227,7 @@ class SensorEntry:
         self.pending   = []
         self.history   = []
         self.color     = None
+        self.last_ns   = 0
 
     @property
     def is_real(self):
@@ -230,22 +237,34 @@ class SensorEntry:
     def connected(self):
         return self.thread is not None
 
+    def _stamp(self, time_ns):
+        '''
+        Returns time_ns, moved past the last stamp if needed.  Called under
+        the lock.
+        '''
+        self.last_ns = max(time_ns, self.last_ns + 1)
+        return self.last_ns
+
     def post(self, m, time_ns=None):
         '''
         Queues a Measurement from the reading thread, taken at time_ns
-        (by default m.time_ns), and hands it to the monitor's recorders.
+        (by default m.time_ns), and hands it to the monitor's recorders,
+        stamped no earlier than the last reading.
         '''
         if time_ns is None:
             time_ns = m.time_ns
-        s = Sample(self.monitor.ns_to_t(time_ns), _nan(m.pressure_psi),
-                   _nan(m.temp_c), _nan(m.pressure_freq), _nan(m.temp_freq))
         with self.lock:
-            self.pending.append(s)
-        self.monitor.record(self, m, time_ns)
+            time_ns = self._stamp(time_ns)
+            self.pending.append(Sample(
+                self.monitor.ns_to_t(time_ns), _nan(m.pressure_psi),
+                _nan(m.temp_c), _nan(m.pressure_freq), _nan(m.temp_freq)))
+            # Under the lock, so the recorders get readings in order too.
+            self.monitor.record(self, m, time_ns)
 
     def post_gap(self):
         with self.lock:
-            self.pending.append(Sample.gap(self.monitor.now_t()))
+            time_ns = self._stamp(time.time_ns())
+            self.pending.append(Sample.gap(self.monitor.ns_to_t(time_ns)))
 
     def drain(self):
         '''

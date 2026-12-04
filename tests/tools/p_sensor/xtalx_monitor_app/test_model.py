@@ -159,7 +159,6 @@ class TestTimeOrder(unittest.TestCase):
     def post(self, dt_ns):
         self.entry.post(self.sensor.read_measurement(), self.t0 + dt_ns)
 
-    @unittest.expectedFailure
     def test_readings_never_go_back(self):
         self.post(5000)
         self.post(6000)
@@ -174,7 +173,6 @@ class TestTimeOrder(unittest.TestCase):
         ts = [s.t for s in self.entry.drain()]
         self.assertEqual(ts, [self.monitor.ns_to_t(n) for n in stamps])
 
-    @unittest.expectedFailure
     def test_gaps_never_go_back(self):
         self.post(5000)
         with mock.patch('time.time_ns', return_value=self.t0 + 1000):
