@@ -5,7 +5,7 @@ The sidebar's list of sensors, with a "show all" checkbox above it that
 stays in view and '+'/'-' buttons below it.
 '''
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QIcon, QPixmap
+from PySide6.QtGui import QBrush, QColor, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
                                QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QStyle, QStyledItemDelegate,
@@ -15,8 +15,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
 from . import model
 
 
-SWATCH_SIZE = 12
-ENTRY_ROLE  = Qt.ItemDataRole.UserRole
+SWATCH_SIZE       = 12
+ENTRY_ROLE        = Qt.ItemDataRole.UserRole
+DISCONNECTED_ROLE = Qt.ItemDataRole.UserRole + 1
+
+# How much of the highlight colour a selected disconnected sensor's row
+# gets, blended into the list's background.
+LIGHT_HIGHLIGHT = 0.3
 
 CHECK_STATES = {
     model.SHOW_NONE: Qt.CheckState.Unchecked,
@@ -24,6 +29,14 @@ CHECK_STATES = {
     model.SHOW_ALL:  Qt.CheckState.Checked,
 }
 SHOW_STATES = {v: k for k, v in CHECK_STATES.items()}
+
+
+def blend(a, b, f):
+    '''
+    Returns the colour f of the way from b to a.
+    '''
+    return QColor.fromRgbF(*(a.getRgbF()[i] * f + b.getRgbF()[i] * (1 - f)
+                             for i in range(3)))
 
 
 def swatch_icon(color):
@@ -70,7 +83,33 @@ class QuickCheckDelegate(QStyledItemDelegate):
     second click within the double-click interval (half a second on macOS)
     as a double-click, which the standard delegate swallows, so a quick
     second click on a check box would be lost.  This one toggles it.
+
+    It also keeps a disconnected sensor's name grey when it's selected:
+    the style draws a selected row's text in the highlighted text colour
+    (white on the accent colour, on macOS), whatever the item's own colour.
+    The row gets a light tint of the highlight instead, as macOS uses for
+    selected text, and the grey text.
     '''
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if not index.data(DISCONNECTED_ROLE):
+            return
+        pal  = option.palette
+        grey = pal.color(QPalette.ColorGroup.Disabled,
+                         QPalette.ColorRole.Text)
+        pal.setColor(QPalette.ColorGroup.Active, QPalette.ColorRole.Highlight,
+                     blend(pal.color(QPalette.ColorGroup.Active,
+                                     QPalette.ColorRole.Highlight),
+                           pal.color(QPalette.ColorGroup.Active,
+                                     QPalette.ColorRole.Base),
+                           LIGHT_HIGHLIGHT))
+        # Grey text in every state, including the inactive one (a grey
+        # highlight when the window isn't in front).
+        for group in (QPalette.ColorGroup.Active,
+                      QPalette.ColorGroup.Inactive):
+            pal.setColor(group, QPalette.ColorRole.HighlightedText, grey)
+        option.palette = pal
+
     def editorEvent(self, event, item_model, option, index):
         if (event.type() == QEvent.Type.MouseButtonDblClick and
                 event.button() == Qt.MouseButton.LeftButton and
@@ -248,10 +287,12 @@ class SensorListPanel(QWidget):
 
     def set_connected(self, entry, connected):
         '''
-        Greys out a disconnected sensor's name.  A sensor that departed
-        because of an error shows the error as its tooltip.
+        Greys out a disconnected sensor's name, selected or not (see
+        QuickCheckDelegate).  A sensor that departed because of an error
+        shows the error as its tooltip.
         '''
         item = self.items[entry]
+        item.setData(DISCONNECTED_ROLE, not connected)
         if connected:
             item.setData(Qt.ItemDataRole.ForegroundRole, None)
         else:

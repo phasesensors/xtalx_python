@@ -3,11 +3,11 @@
 import unittest
 
 from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication, QStyle
+from PySide6.QtGui import QColor, QMouseEvent, QPalette
+from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
-    SensorListPanel)
+    DISCONNECTED_ROLE, LIGHT_HIGHLIGHT, SensorListPanel, blend)
 
 from .qt_app import get_app
 
@@ -96,3 +96,57 @@ class TestHeader(unittest.TestCase):
         empty = self.header()
         self.panel.add_entry(Entry('XTI-1'))
         self.assertEqual(self.header(), empty)
+
+
+class TestDisconnectedHighlight(unittest.TestCase):
+    def setUp(self):
+        get_app()
+        self.panel = SensorListPanel()
+        self.addCleanup(self.panel.deleteLater)
+        self.entries = [Entry('S-1'), Entry('S-2')]
+        for e in self.entries:
+            self.panel.add_entry(e)
+
+    def option(self, row):
+        lw  = self.panel.list
+        opt = QStyleOptionViewItem()
+        opt.initFrom(lw)
+        lw.itemDelegate().initStyleOption(opt, lw.model().index(row, 0))
+        # A copy: opt's own palette goes with opt.
+        return QPalette(opt.palette)
+
+    def test_role(self):
+        item = self.panel.items[self.entries[1]]
+        self.assertFalse(item.data(DISCONNECTED_ROLE))
+        self.panel.set_connected(self.entries[1], False)
+        self.assertTrue(item.data(DISCONNECTED_ROLE))
+        self.panel.set_connected(self.entries[1], True)
+        self.assertFalse(item.data(DISCONNECTED_ROLE))
+
+    def test_blend(self):
+        c = blend(QColor('#000000'), QColor('#ffffff'), 0.25)
+        self.assertEqual(c.name(), '#bfbfbf')
+
+    def test_palette(self):
+        self.panel.set_connected(self.entries[1], False)
+        base  = self.panel.list.palette()
+        A, I  = QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive
+        HL    = QPalette.ColorRole.Highlight
+        HT    = QPalette.ColorRole.HighlightedText
+        grey  = base.color(QPalette.ColorGroup.Disabled,
+                           QPalette.ColorRole.Text)
+
+        # A connected sensor keeps the style's colours.
+        pal = self.option(0)
+        self.assertEqual(pal.color(A, HL), base.color(A, HL))
+        self.assertEqual(pal.color(A, HT), base.color(A, HT))
+
+        # A disconnected one gets a light highlight and grey text.
+        pal = self.option(1)
+        self.assertEqual(pal.color(A, HL),
+                         blend(base.color(A, HL),
+                               base.color(A, QPalette.ColorRole.Base),
+                               LIGHT_HIGHLIGHT))
+        self.assertEqual(pal.color(A, HT), grey)
+        self.assertEqual(pal.color(I, HT), grey)
+        self.assertEqual(pal.color(I, HL), base.color(I, HL))
