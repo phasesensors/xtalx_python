@@ -6,7 +6,6 @@ The plots, in one glotlib2 context.
 Everything here runs in the Qt main thread; glotlib2 defers the GPU uploads
 to the next paint.
 '''
-import bisect
 import datetime
 import math
 import time
@@ -137,11 +136,6 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     with a small gap after them (FOLLOW_PAD) and fitting the vertical axes
     to the visible data, until the user pans, zooms or snaps (space bar) a
     plot.  Pressing F or Home follows again.
-
-    Each sensor's series draws only the last draw_secs of its history (or
-    all of it, if None), to draw faster: new readings are appended, and
-    trim_history(), called every so often, drops the ones that have grown
-    too old.  The sensor's history itself keeps every reading.
     Pressing V fits the vertical axis of the plot under the mouse to the
     data in the time span it shows, leaving the time span alone.
 
@@ -167,13 +161,11 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     M_L, M_R, M_B, M_T = 90, 14, 44, 14
     GAP_Y              = 54
 
-    def __init__(self, msaa=MSAA, t0_ns=None, follow_secs=FOLLOW_SECS,
-                 draw_secs=None):
+    def __init__(self, msaa=MSAA, t0_ns=None, follow_secs=FOLLOW_SECS):
         QObject.__init__(self)
         # The time that x = 0 stands for, in nanoseconds since the epoch.
         self.t0_ns       = time.time_ns() if t0_ns is None else t0_ns
         self.follow_secs = follow_secs
-        self.draw_secs   = draw_secs
         self.widget    = glotlib2.pyside6.GLWidgetFocusable(msaa or None,
                                                             delegate=self)
         self.ctx       = self.widget.ctx
@@ -293,57 +285,17 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             self._fit_y([p for p in self.all_plots
                          if not self.tares[p].animating])
 
-    def now_t(self):
-        '''
-        Returns the current time, in seconds since t0_ns.
-        '''
-        return (time.time_ns() - self.t0_ns) / 1e9
-
-    def drawn_history(self, entry):
-        '''
-        Returns the part of entry's history its series draw: the readings
-        of the last draw_secs, or all of them.
-        '''
-        h = entry.history
-        if self.draw_secs is None:
-            return h
-        start = self.now_t() - self.draw_secs
-        return h[bisect.bisect_left(h, start, key=lambda smp: smp.t):]
-
     def _load(self, entry):
         '''
-        Sets entry's series, in every plot, to the history they draw.
+        Sets entry's series, in every plot, to its history.
         '''
-        h = self.drawn_history(entry)
+        h = entry.history
         X = [smp.t for smp in h]
         for p, s in self.series[entry].items():
             field = self.specs[p].field
             s.set_x_y_data(X, [getattr(smp, field) for smp in h])
         # The tare point can move with the data.
         self._place_entry(entry)
-
-    def trim_history(self):
-        '''
-        Drops readings older than draw_secs from every series.  Each
-        reload sends a whole series to the GPU again, so it's done every so
-        often rather than at each new reading; in between, series draw up
-        to that much more.
-        '''
-        if self.draw_secs is None:
-            return
-        for entry in self.series:
-            self._load(entry)
-
-    def set_draw_secs(self, draw_secs):
-        '''
-        Draws the last draw_secs of each sensor's history from now on, or
-        all of it if None.
-        '''
-        if draw_secs == self.draw_secs:
-            return
-        self.draw_secs = draw_secs
-        for entry in self.series:
-            self._load(entry)
 
     def set_follow_secs(self, follow_secs):
         '''

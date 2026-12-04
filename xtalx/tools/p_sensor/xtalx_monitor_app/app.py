@@ -59,21 +59,6 @@ FOLLOW_SPANS = (
 )
 DEFAULT_FOLLOW_SECS = 5 * MINUTE
 
-# How much of each sensor's readings to plot (None for all of them).
-# Older readings are kept, just not plotted, which draws faster.
-DRAW_SPANS = (
-    ('Last 30 minutes', 30 * MINUTE), ('Last hour', HOUR),
-    ('Last 2 hours', 2 * HOUR), ('Last 3 hours', 3 * HOUR),
-    ('Last 6 hours', 6 * HOUR), ('Last 12 hours', 12 * HOUR),
-    ('Last day', DAY), ('Last 2 days', 2 * DAY), ('Last 3 days', 3 * DAY),
-    ('Last 5 days', 5 * DAY), ('Last week', 7 * DAY), ('All', None),
-)
-DEFAULT_DRAW_SECS = None
-
-# How often the plots drop readings older than their drawing span.  They
-# draw up to this much more in between.
-TRIM_PERIOD_MS = 30 * MINUTE * 1000
-
 
 def version():
     '''
@@ -153,9 +138,9 @@ class MainWindow(QMainWindow):
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
                                      record_fakes=fake_support)
-        follow_secs, draw_secs = self._load_spans()
+        follow_secs  = self._load_follow_secs()
         self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns,
-                                 follow_secs=follow_secs, draw_secs=draw_secs)
+                                 follow_secs=follow_secs)
         self.sensors = SensorListPanel(can_add=fake_support)
         self.ctl     = ControllerPanel() if fake_support else None
 
@@ -171,11 +156,6 @@ class MainWindow(QMainWindow):
         self.follow_combo.setToolTip('How much the plots show while they '
                                      'follow the newest data')
         self.follow_combo.currentIndexChanged.connect(self._follow_changed)
-        self.draw_combo = self._span_combo(DRAW_SPANS, draw_secs)
-        self.draw_combo.setToolTip("How much of each sensor's readings "
-                                   'to plot; older readings are kept, and '
-                                   'plotting less is faster')
-        self.draw_combo.currentIndexChanged.connect(self._draw_changed)
         rows = QFormLayout()
         rows.setContentsMargins(0, 0, 0, 0)
         # macOS keeps form fields at their natural width otherwise.
@@ -183,7 +163,6 @@ class MainWindow(QMainWindow):
             QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         rows.addRow('Show:', self.mode_combo)
         rows.addRow('Follow:', self.follow_combo)
-        rows.addRow('Plot:', self.draw_combo)
         sl.addLayout(rows)
         sl.addSpacing(6)
         sl.addWidget(self.sensors, 1)
@@ -223,10 +202,6 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._update)
         self.timer.start(UPDATE_PERIOD_MS)
-
-        self.trim_timer = QTimer(self)
-        self.trim_timer.timeout.connect(self.plots.trim_history)
-        self.trim_timer.start(TRIM_PERIOD_MS)
 
         self.rec_label = QLabel()
         self.statusBar().addPermanentWidget(self.rec_label)
@@ -404,25 +379,19 @@ class MainWindow(QMainWindow):
     def _mode_changed(self, _index):
         self.plots.set_mode(self.mode_combo.currentData())
 
-    # Spans: how much the plots follow and draw, saved in qsettings as
-    # seconds (0 for all of the history).
-    def _load_spans(self):
+    # The follow span, saved in qsettings as seconds.
+    def _load_follow_secs(self):
         if self.qsettings is None:
-            return DEFAULT_FOLLOW_SECS, DEFAULT_DRAW_SECS
+            return DEFAULT_FOLLOW_SECS
         follow = self.qsettings.value('plots/follow_secs',
                                       DEFAULT_FOLLOW_SECS, type=int)
-        draw   = self.qsettings.value('plots/draw_secs',
-                                      DEFAULT_DRAW_SECS or 0, type=int)
         if follow not in [secs for _, secs in FOLLOW_SPANS]:
             follow = DEFAULT_FOLLOW_SECS
-        draw = draw or None
-        if draw not in [secs for _, secs in DRAW_SPANS]:
-            draw = DEFAULT_DRAW_SECS
-        return follow, draw
+        return follow
 
     def _save_span(self, key, secs):
         if self.qsettings is not None:
-            self.qsettings.setValue(key, secs or 0)
+            self.qsettings.setValue(key, secs)
             self.qsettings.sync()
 
     @staticmethod
@@ -438,11 +407,6 @@ class MainWindow(QMainWindow):
         self.plots.set_follow_secs(secs)
         self.plots.tick(self.monitor.now_t())
         self._save_span('plots/follow_secs', secs)
-
-    def _draw_changed(self, _index):
-        secs = self.draw_combo.currentData()
-        self.plots.set_draw_secs(secs)
-        self._save_span('plots/draw_secs', secs)
 
     # Periodic update.
     def _drain(self, entry):
@@ -499,7 +463,6 @@ class MainWindow(QMainWindow):
         they hold (see wait_for_recorders()).  Safe to call more than once.
         '''
         self.timer.stop()
-        self.trim_timer.stop()
         self.status_timer.stop()
         self.plots.shutdown()
         self.monitor.shutdown()

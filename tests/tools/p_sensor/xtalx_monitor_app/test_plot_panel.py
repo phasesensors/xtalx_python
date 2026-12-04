@@ -126,58 +126,6 @@ class TestFollowLimits(Panel):
         self.assertTrue(self.pp.following)
 
 
-class LongEntry(Entry):
-    '''
-    A sensor with a reading every second for 1000 s.
-    '''
-    def __init__(self, name):
-        super().__init__(name, 10)
-        self.history = [Sample(t, 10 + t / 1000, 22, 50000, 262000)
-                        for t in range(1000)]
-
-
-class TestDrawnHistory(Panel):
-    kwargs = {'draw_secs': 100}
-
-    def setUp(self):
-        super().setUp()
-        patcher = mock.patch.object(self.pp, 'now_t', return_value=1000)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.entry = LongEntry('S-1')
-
-    def npoints(self):
-        return {s.npoints() for s in self.pp.series[self.entry].values()}
-
-    def test_new_sensor_draws_span(self):
-        self.pp.add_entry(self.entry)
-        self.assertEqual(self.npoints(), {100})
-        self.assertEqual(self.pp.drawn_history(self.entry)[0].t, 900)
-
-    def test_trim(self):
-        self.pp.add_entry(self.entry)
-        new = [Sample(t, 11, 22, 50000, 262000) for t in range(1000, 1300)]
-        self.entry.history += new
-        self.pp.append(self.entry, new)
-        self.assertEqual(self.npoints(), {400})
-        self.pp.now_t.return_value = 1300
-        self.pp.trim_history()
-        self.assertEqual(self.npoints(), {100})
-        # Every reading is still kept.
-        self.assertEqual(len(self.entry.history), 1300)
-
-    def test_set_draw_secs(self):
-        self.pp.add_entry(self.entry)
-        self.pp.set_draw_secs(500)
-        self.assertEqual(self.npoints(), {500})
-        self.pp.set_draw_secs(None)
-        self.assertEqual(self.npoints(), {1000})
-        # Nothing to trim when drawing everything.
-        with mock.patch.object(self.pp, '_load') as load:
-            self.pp.trim_history()
-            load.assert_not_called()
-
-
 class TestPlotPanel(unittest.TestCase):
     def setUp(self):
         get_app()
