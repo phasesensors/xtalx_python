@@ -27,10 +27,11 @@ from .tare import TareAnimation, animated_shift, tare_value, view_at
 # that fills its plot.
 MSAA = 4
 
-# While following, the plots show this many seconds up to the newest data,
-# and then a gap of FOLLOW_PAD times that, so it's clear the data shown is
-# up to date.  glotlib2 snaps to 1.05 times the data's span, leaving 2.5%
-# of it each side; following leaves the same.
+# While following, the plots show the last follow_secs seconds up to the
+# newest data (by default FOLLOW_SECS), and then a gap of FOLLOW_PAD times
+# that, so it's clear the data shown is up to date.  glotlib2 snaps to 1.05
+# times the data's span, leaving 2.5% of it each side; following leaves the
+# same.
 FOLLOW_SECS = 300
 FOLLOW_PAD  = 0.025
 
@@ -148,7 +149,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     Each sensor has a series in every plot, in the same colour, which
     glotlib2 picks from its palette.
 
-    The plots follow the newest data, showing the last FOLLOW_SECS seconds
+    The plots follow the newest data, showing the last follow_secs seconds
     with a small gap after them (FOLLOW_PAD) and fitting the vertical axes
     to the visible data, until the user pans, zooms or snaps (space bar) a
     plot.  Pressing F or Home follows again.
@@ -177,10 +178,11 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     M_L, M_R, M_B, M_T = 90, 14, 44, 14
     GAP_Y              = 54
 
-    def __init__(self, msaa=MSAA, t0_ns=None):
+    def __init__(self, msaa=MSAA, t0_ns=None, follow_secs=FOLLOW_SECS):
         QObject.__init__(self)
         # The time that x = 0 stands for, in nanoseconds since the epoch.
-        self.t0_ns     = time.time_ns() if t0_ns is None else t0_ns
+        self.t0_ns       = time.time_ns() if t0_ns is None else t0_ns
+        self.follow_secs = follow_secs
         self.widget    = glotlib2.pyside6.GLWidgetFocusable(msaa or None,
                                                             delegate=self)
         self.ctx       = self.widget.ctx
@@ -300,6 +302,14 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             self._fit_y([p for p in self.all_plots
                          if not self.tares[p].animating])
 
+    def set_follow_secs(self, follow_secs):
+        '''
+        Follows the last follow_secs of data, following again if the user
+        had stopped.
+        '''
+        self.follow_secs = follow_secs
+        self.follow()
+
     def append(self, entry, samples):
         '''
         Appends new samples to the sensor's series in every plot, shown or
@@ -374,19 +384,17 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         for saved in self.saved_views.values():
             saved[:] = [None, None]
 
-    @staticmethod
-    def follow_width():
-        return FOLLOW_SECS * (1 + FOLLOW_PAD)
+    def follow_width(self):
+        return self.follow_secs * (1 + FOLLOW_PAD)
 
-    @classmethod
-    def _follow_x_limits(cls, t):
+    def _follow_x_limits(self, t):
         '''
         Returns the time span to show while following, at time t: from 0
-        until the data fills FOLLOW_SECS, then the last FOLLOW_SECS of data
+        until the data fills follow_secs, then the last follow_secs of data
         and the gap after it.
         '''
-        w = cls.follow_width()
-        r = max(t + FOLLOW_SECS * FOLLOW_PAD, w)
+        w = self.follow_width()
+        r = max(t + self.follow_secs * FOLLOW_PAD, w)
         return r - w, r
 
     def tick(self, t):

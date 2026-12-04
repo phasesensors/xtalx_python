@@ -16,7 +16,7 @@ import time
 
 from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout,
                                QLabel, QMainWindow, QMessageBox,
                                QProgressDialog, QSplitter, QVBoxLayout,
                                QWidget)
@@ -42,6 +42,22 @@ UPDATE_PERIOD_MS  = 50
 STATUS_PERIOD_MS  = 1000
 SAVE_POLL_MS      = 200
 ABOUT_ICON_SIZE   = 64
+
+MINUTE = 60
+HOUR   = 60 * MINUTE
+DAY    = 24 * HOUR
+
+# How much the plots show while following.
+FOLLOW_SPANS = (
+    ('Last 10 seconds', 10), ('Last 30 seconds', 30),
+    ('Last minute', MINUTE), ('Last 2 minutes', 2 * MINUTE),
+    ('Last 5 minutes', 5 * MINUTE), ('Last 10 minutes', 10 * MINUTE),
+    ('Last 15 minutes', 15 * MINUTE), ('Last 30 minutes', 30 * MINUTE),
+    ('Last hour', HOUR), ('Last 2 hours', 2 * HOUR),
+    ('Last 3 hours', 3 * HOUR), ('Last 6 hours', 6 * HOUR),
+    ('Last 12 hours', 12 * HOUR), ('Last 24 hours', DAY),
+)
+DEFAULT_FOLLOW_SECS = 5 * MINUTE
 
 
 def version():
@@ -122,7 +138,9 @@ class MainWindow(QMainWindow):
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
                                      record_fakes=fake_support)
-        self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns)
+        follow_secs  = self._load_follow_secs()
+        self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns,
+                                 follow_secs=follow_secs)
         self.sensors = SensorListPanel(can_add=fake_support)
         self.ctl     = ControllerPanel() if fake_support else None
 
@@ -130,14 +148,22 @@ class MainWindow(QMainWindow):
         sidebar = QWidget()
         sl      = QVBoxLayout(sidebar)
         sl.setContentsMargins(6, 6, 0, 6)
-        view    = QHBoxLayout()
-        view.addWidget(QLabel('Show:'))
         self.mode_combo = QComboBox()
         self.mode_combo.addItem('Pressure and temperature', MODE_VALUES)
         self.mode_combo.addItem('Frequencies', MODE_FREQS)
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
-        view.addWidget(self.mode_combo, 1)
-        sl.addLayout(view)
+        self.follow_combo = self._span_combo(FOLLOW_SPANS, follow_secs)
+        self.follow_combo.setToolTip('How much the plots show while they '
+                                     'follow the newest data')
+        self.follow_combo.currentIndexChanged.connect(self._follow_changed)
+        rows = QFormLayout()
+        rows.setContentsMargins(0, 0, 0, 0)
+        # macOS keeps form fields at their natural width otherwise.
+        rows.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        rows.addRow('Show:', self.mode_combo)
+        rows.addRow('Follow:', self.follow_combo)
+        sl.addLayout(rows)
         sl.addSpacing(6)
         sl.addWidget(self.sensors, 1)
 
@@ -352,6 +378,35 @@ class MainWindow(QMainWindow):
     # View.
     def _mode_changed(self, _index):
         self.plots.set_mode(self.mode_combo.currentData())
+
+    # The follow span, saved in qsettings as seconds.
+    def _load_follow_secs(self):
+        if self.qsettings is None:
+            return DEFAULT_FOLLOW_SECS
+        follow = self.qsettings.value('plots/follow_secs',
+                                      DEFAULT_FOLLOW_SECS, type=int)
+        if follow not in [secs for _, secs in FOLLOW_SPANS]:
+            follow = DEFAULT_FOLLOW_SECS
+        return follow
+
+    def _save_span(self, key, secs):
+        if self.qsettings is not None:
+            self.qsettings.setValue(key, secs or 0)
+            self.qsettings.sync()
+
+    @staticmethod
+    def _span_combo(spans, secs):
+        combo = QComboBox()
+        for text, value in spans:
+            combo.addItem(text, value)
+        combo.setCurrentIndex([v for _, v in spans].index(secs))
+        return combo
+
+    def _follow_changed(self, _index):
+        secs = self.follow_combo.currentData()
+        self.plots.set_follow_secs(secs)
+        self.plots.tick(self.monitor.now_t())
+        self._save_span('plots/follow_secs', secs)
 
     # Periodic update.
     def _drain(self, entry):

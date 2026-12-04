@@ -79,9 +79,22 @@ class TestYLabels(unittest.TestCase):
             self.assertIn(l, labels)
 
 
-class TestFollowLimits(unittest.TestCase):
+class Panel(unittest.TestCase):
+    '''
+    Gives each test a PlotPanel, made with kwargs.
+    '''
+    kwargs = {}
+
+    def setUp(self):
+        get_app()
+        self.pp = PlotPanel(**self.kwargs)
+        self.addCleanup(self.pp.widget.deleteLater)
+        self.addCleanup(self.pp.shutdown)
+
+
+class TestFollowLimits(Panel):
     def assertSpan(self, t, l, r):
-        span = PlotPanel._follow_x_limits(t)  # pylint: disable=W0212
+        span = self.pp._follow_x_limits(t)  # pylint: disable=W0212
         self.assertAlmostEqual(span[0], l)
         self.assertAlmostEqual(span[1], r)
 
@@ -90,14 +103,27 @@ class TestFollowLimits(unittest.TestCase):
         self.assertAlmostEqual(FOLLOW_PAD, (1.05 - 1) / 2)
 
     def test_until_full(self):
+        self.assertEqual(self.pp.follow_secs, FOLLOW_SECS)
         for t in (-50, 0, 120, FOLLOW_SECS):
             with self.subTest(t=t):
                 self.assertSpan(t, 0, 307.5)
 
     def test_moving(self):
-        # The last FOLLOW_SECS of data, then the gap.
+        # The last follow_secs of data, then the gap.
         self.assertSpan(400, 100, 407.5)
         self.assertSpan(65000, 64700, 65007.5)
+
+    def test_other_spans(self):
+        self.pp.set_follow_secs(3600)
+        self.assertSpan(100, 0, 3690)
+        self.assertSpan(90000, 86400, 90090)
+        self.pp.set_follow_secs(10)
+        self.assertSpan(1000, 990, 1000.25)
+
+    def test_choosing_a_span_follows(self):
+        self.pp.following = False
+        self.pp.set_follow_secs(600)
+        self.assertTrue(self.pp.following)
 
 
 class TestPlotPanel(unittest.TestCase):

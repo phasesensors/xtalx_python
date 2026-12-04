@@ -16,6 +16,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.model import HISTORY_RATE_HZ
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import MSAA
 
 from .qt_app import get_app
+from .test_settings import temp_settings
 
 
 class TestParseArgs(unittest.TestCase):
@@ -211,3 +212,49 @@ class TestWaitForRecorders(unittest.TestCase):
         self.assertFalse(w.recorders['local'].enabled)
         w.deleteLater()
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+class TestSpans(unittest.TestCase):
+    def setUp(self):
+        get_app()
+
+    def make_window(self, qs=None):
+        w = MainWindow(scan_usb=False, qsettings=qs)
+        self.addCleanup(self.destroy, w)
+        return w
+
+    @staticmethod
+    def destroy(w):
+        w.shutdown()
+        w.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def test_presets(self):
+        w = self.make_window()
+        follow = [w.follow_combo.itemText(i)
+                  for i in range(w.follow_combo.count())]
+        self.assertEqual(follow[0], 'Last 10 seconds')
+        self.assertEqual(follow[-1], 'Last 24 hours')
+        self.assertEqual(len(follow), 14)
+        # The defaults: what the monitor did before there was a choice.
+        self.assertEqual(w.follow_combo.currentText(), 'Last 5 minutes')
+        self.assertEqual(w.plots.follow_secs, 300)
+
+    def test_changes_apply_and_are_saved(self):
+        qs = temp_settings(self)
+        w  = self.make_window(qs)
+        w.plots.following = False
+        w.follow_combo.setCurrentText('Last hour')
+        self.assertEqual(w.plots.follow_secs, 3600)
+        self.assertTrue(w.plots.following)
+        self.assertEqual(qs.value('plots/follow_secs', type=int), 3600)
+
+        # A new window starts with them.
+        w2 = self.make_window(qs)
+        self.assertEqual(w2.follow_combo.currentText(), 'Last hour')
+
+    def test_unknown_saved_spans(self):
+        qs = temp_settings(self)
+        qs.setValue('plots/follow_secs', 123)
+        w = self.make_window(qs)
+        self.assertEqual(w.follow_combo.currentText(), 'Last 5 minutes')
