@@ -236,9 +236,15 @@ class TestSpans(unittest.TestCase):
         self.assertEqual(follow[0], 'Last 10 seconds')
         self.assertEqual(follow[-1], 'Last 24 hours')
         self.assertEqual(len(follow), 14)
+        draw = [w.draw_combo.itemText(i) for i in range(w.draw_combo.count())]
+        self.assertEqual(draw[0], 'Last 30 minutes')
+        self.assertEqual(draw[-2:], ['Last week', 'All'])
+        self.assertEqual(len(draw), 12)
         # The defaults: what the monitor did before there was a choice.
         self.assertEqual(w.follow_combo.currentText(), 'Last 5 minutes')
-        self.assertEqual(w.plots.follow_secs, 300)
+        self.assertEqual(w.draw_combo.currentText(), 'All')
+        self.assertEqual((w.plots.follow_secs, w.plots.draw_secs),
+                         (300, None))
 
     def test_changes_apply_and_are_saved(self):
         qs = temp_settings(self)
@@ -247,14 +253,30 @@ class TestSpans(unittest.TestCase):
         w.follow_combo.setCurrentText('Last hour')
         self.assertEqual(w.plots.follow_secs, 3600)
         self.assertTrue(w.plots.following)
+        w.draw_combo.setCurrentText('Last 6 hours')
+        self.assertEqual(w.plots.draw_secs, 6 * 3600)
         self.assertEqual(qs.value('plots/follow_secs', type=int), 3600)
+        self.assertEqual(qs.value('plots/draw_secs', type=int), 6 * 3600)
+        w.draw_combo.setCurrentText('All')
+        self.assertEqual(qs.value('plots/draw_secs', type=int), 0)
 
         # A new window starts with them.
         w2 = self.make_window(qs)
         self.assertEqual(w2.follow_combo.currentText(), 'Last hour')
+        self.assertEqual(w2.draw_combo.currentText(), 'All')
+        self.assertIsNone(w2.plots.draw_secs)
 
     def test_unknown_saved_spans(self):
         qs = temp_settings(self)
         qs.setValue('plots/follow_secs', 123)
+        qs.setValue('plots/draw_secs', 456)
         w = self.make_window(qs)
         self.assertEqual(w.follow_combo.currentText(), 'Last 5 minutes')
+        self.assertEqual(w.draw_combo.currentText(), 'All')
+
+    def test_trim_timer(self):
+        w = self.make_window()
+        self.assertTrue(w.trim_timer.isActive())
+        self.assertEqual(w.trim_timer.interval(), 30 * 60 * 1000)
+        w.shutdown()
+        self.assertFalse(w.trim_timer.isActive())
