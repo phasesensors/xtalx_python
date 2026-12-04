@@ -4,6 +4,7 @@ import math
 import threading
 import time
 import unittest
+from unittest import mock
 
 from xtalx.p_sensor import FakeSensor
 from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
@@ -139,6 +140,49 @@ class TestRecording(unittest.TestCase):
         entry   = SensorEntry(monitor, 'S-1', sensor, kind=model.KIND_XTI)
         entry.post(sensor.read_measurement())
         self.assertEqual([len(r.records) for r in recs], [1, 1])
+
+
+class TestTimeOrder(unittest.TestCase):
+    '''
+    A sensor's readings must never go back in time, even across a
+    reconnect after the clock was set back: the plots' sorted series and
+    simple_tsdb both refuse times that go backwards.
+    '''
+    def setUp(self):
+        self.rec     = ListRecorder()
+        self.monitor = Monitor(period=PERIOD, recorders=[self.rec])
+        self.sensor  = FixedSensor('S-1', *self.monitor.polys)
+        self.entry   = SensorEntry(self.monitor, 'S-1', self.sensor,
+                                   kind=model.KIND_XHTISS)
+        self.t0      = self.monitor.t0_ns
+
+    def post(self, dt_ns):
+        self.entry.post(self.sensor.read_measurement(), self.t0 + dt_ns)
+
+    @unittest.expectedFailure
+    def test_readings_never_go_back(self):
+        self.post(5000)
+        self.post(6000)
+        # Reconnected after the clock was set back.
+        self.post(4000)
+        self.post(4000)
+        self.post(7000)
+        stamps = [p['time_ns'] for _, p in self.rec.records]
+        self.assertEqual(stamps, [self.t0 + 5000, self.t0 + 6000,
+                                  self.t0 + 6001, self.t0 + 6002,
+                                  self.t0 + 7000])
+        ts = [s.t for s in self.entry.drain()]
+        self.assertEqual(ts, [self.monitor.ns_to_t(n) for n in stamps])
+
+    @unittest.expectedFailure
+    def test_gaps_never_go_back(self):
+        self.post(5000)
+        with mock.patch('time.time_ns', return_value=self.t0 + 1000):
+            self.entry.post_gap()
+        self.post(5500)
+        ts = [s.t for s in self.entry.drain()]
+        self.assertEqual(ts, [self.monitor.ns_to_t(self.t0 + n)
+                              for n in (5000, 5001, 5500)])
 
 
 class TestFakeHistory(unittest.TestCase):
