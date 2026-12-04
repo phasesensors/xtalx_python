@@ -31,6 +31,7 @@ from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
 from .recorder import ConnectionChecker, Recorder
 from .sensor_list import SensorListPanel
+from .status_bar import MouseStatus
 from .settings_dialog import SettingsDialog, stalled
 
 
@@ -154,7 +155,11 @@ class MainWindow(QMainWindow):
             cl.addWidget(self.ctl)
         self.setCentralWidget(central)
 
-        self.plots.mouse_data.connect(self.statusBar().showMessage)
+        # What's under the mouse, in fixed fields; sensors connecting and
+        # leaving are shown as temporary messages, which cover it.
+        self.mouse_status = MouseStatus(self.plots.y_labels())
+        self.statusBar().addWidget(self.mouse_status)
+        self.plots.mouse_data.connect(self.mouse_status.set_readout)
         self.sensors.visibility_changed.connect(self._visibility_changed)
         self.sensors.selection_changed.connect(self._update_buttons)
         self.sensors.plus_clicked.connect(self._plus)

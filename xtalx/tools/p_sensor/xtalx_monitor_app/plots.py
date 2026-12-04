@@ -82,6 +82,31 @@ def wall_time_text(t0_ns, t):
                       .strftime('%Y-%m-%d %H:%M:%S'), tenth)
 
 
+def tared_label(label):
+    return 'Tared ' + label[0].lower() + label[1:]
+
+
+class MouseReadout:
+    '''
+    What's under the mouse in a plot: wall_time, the local date and time as
+    wall_time_text() gives it, t, the seconds since the monitor started,
+    and the plot's quantity, label (e.g. "Pressure (PSI)"), and its value.
+    '''
+    def __init__(self, wall_time, t, label, value):
+        self.wall_time = wall_time
+        self.t         = t
+        self.label     = label
+        self.value     = value
+
+    def __eq__(self, other):
+        return (isinstance(other, MouseReadout) and
+                vars(self) == vars(other))
+
+    def __repr__(self):
+        return 'MouseReadout(%r, %r, %r, %r)' % (self.wall_time, self.t,
+                                                 self.label, self.value)
+
+
 def y_range(vertices, l, r):
     '''
     Returns the (min, max) of the finite y values among vertices whose x is
@@ -144,7 +169,8 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     When exactly one sensor is shown, its latest values also appear in
     large text in the corner of each plot, tared in a tared plot.
     '''
-    mouse_data = Signal(str)
+    # A MouseReadout as the mouse moves over a plot, None when it leaves.
+    mouse_data = Signal(object)
 
     # Pixel margins: left/right/bottom/top of the whole widget and the gap
     # between the plots.
@@ -457,9 +483,16 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
 
     def _y_label(self, p):
         label = self.specs[p].label
-        if self.tares[p].tared:
-            return 'Tared ' + label[0].lower() + label[1:]
-        return label
+        return tared_label(label) if self.tares[p].tared else label
+
+    @staticmethod
+    def y_labels():
+        '''
+        Returns every label a plot's quantity can have, in any mode, tared
+        or not.
+        '''
+        labels = [spec.label for specs in MODES.values() for spec in specs]
+        return labels + [tared_label(l) for l in labels]
 
     def shutdown(self):
         '''
@@ -587,16 +620,15 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             for p in shown:
                 if self.vlines[p].visible:
                     self.vlines[p].hide()
-            self.mouse_data.emit('')
+            self.mouse_data.emit(None)
             return
 
         fx, fy = plot.context_to_data(x, y)
         for p in shown:
             self.vlines[p].set_x_data(fx)
             self.vlines[p].show()
-        self.mouse_data.emit('Time = %s (%.1f s)    %s = %.4f'
-                             % (wall_time_text(self.t0_ns, fx), fx,
-                                self._y_label(plot), fy))
+        self.mouse_data.emit(MouseReadout(wall_time_text(self.t0_ns, fx),
+                                          fx, self._y_label(plot), fy))
 
     def handle_plot_view_moved(self, plot):
         self.views[plot] = (plot.y_axis.min, plot.y_axis.max)

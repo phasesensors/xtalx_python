@@ -8,7 +8,8 @@ from unittest import mock
 
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import (
-    FOLLOW_PAD, FOLLOW_SECS, PlotPanel, _fit_limits, wall_time_text)
+    FOLLOW_PAD, FOLLOW_SECS, MouseReadout, PlotPanel, _fit_limits,
+    wall_time_text)
 from xtalx.tools.p_sensor.xtalx_monitor_app.tare import TARE_SECS
 
 from .qt_app import get_app
@@ -68,6 +69,14 @@ class TestWallTimeText(InUTC):
     def test_start_not_on_a_second(self):
         self.assertEqual(wall_time_text(T0_NS + 123456789, 0),
                          '2026-12-03 23:59:00.1')
+
+
+class TestYLabels(unittest.TestCase):
+    def test_labels(self):
+        labels = PlotPanel.y_labels()
+        for l in ('Pressure (PSI)', 'Temperature (°C)',
+                  'Tared pressure (PSI)', 'Tared temperature (Hz)'):
+            self.assertIn(l, labels)
 
 
 class TestFollowLimits(unittest.TestCase):
@@ -150,8 +159,11 @@ class TestPlotPanel(unittest.TestCase):
                 mock.patch.object(top, 'context_to_data',
                                   return_value=(65000.04, 13.5)):
             pp.handle_mouse_moved(top, 10, 10)
-        self.assertEqual(texts, ['Time = 2026-12-04 18:02:20.0 (65000.0 s)'
-                                 '    Pressure (PSI) = 13.5000'])
+        self.assertEqual(texts, [MouseReadout('2026-12-04 18:02:20.0',
+                                              65000.04, 'Pressure (PSI)',
+                                              13.5)])
+        pp.handle_mouse_moved(None, 10, 10)
+        self.assertIsNone(texts[-1])
 
     def test_moves_outside_plots_do_not_redraw(self):
         # Outside every plot the crosshair is already hidden, so moving the
