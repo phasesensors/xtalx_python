@@ -63,9 +63,9 @@ MODES = {
                            (0, 20)),
                   PlotSpec('temp_c', 'Temperature (°C)',
                            '%.4f °C', (20, 25))),
-    MODE_FREQS:  (PlotSpec('pressure_freq', 'Pressure Frequency (Hz)',
+    MODE_FREQS:  (PlotSpec('pressure_freq', 'Pressure (Hz)',
                            '%.4f Hz', (48000, 52000)),
-                  PlotSpec('temp_freq', 'Temperature Frequency (Hz)',
+                  PlotSpec('temp_freq', 'Temperature (Hz)',
                            '%.4f Hz', (261000, 263000))),
 }
 
