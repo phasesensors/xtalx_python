@@ -109,23 +109,6 @@ class MouseReadout:
                                                  self.label, self.value)
 
 
-def y_range(vertices, l, r):
-    '''
-    Returns the (min, max) of the finite y values among vertices whose x is
-    in [l, r], or None if there are none.  vertices is an N x 2 array sorted
-    by x; the ends of the time span are found by binary search, so only the
-    points inside it are looked at, however long the history.
-    '''
-    X  = vertices[:, 0]
-    i0 = np.searchsorted(X, l, side='left')
-    i1 = np.searchsorted(X, r, side='right')
-    Y  = vertices[i0:i1, 1]
-    Y  = Y[np.isfinite(Y)]
-    if len(Y) == 0:
-        return None
-    return Y.min(), Y.max()
-
-
 def _fit_limits(lo, hi):
     '''
     Pads the data range [lo, hi] by 5% on each side, or by 0.5 if it is a
@@ -268,10 +251,15 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         Adds a sensor's series, with any history it already has, and sets
         entry.color to the colour glotlib2 picked for it.
         '''
-        first  = self.all_plots[0].add_lines(width=1)
+        # A sensor's times never go backwards (see model.SensorEntry), so
+        # the series can be sorted-X ones: glotlib2 then draws only what's
+        # in view, and a reduction of it when it's zoomed out, so a long
+        # recording draws as quickly as a short one.
+        first  = self.all_plots[0].add_lines(width=1, sorted_x=True)
         series = {self.all_plots[0]: first}
         for p in self.all_plots[1:]:
-            series[p] = p.add_lines(width=1, color=first.color)
+            series[p] = p.add_lines(width=1, color=first.color,
+                                    sorted_x=True)
         entry.color        = first.color
         self.series[entry] = series
 
@@ -484,7 +472,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             s = series[p]
             if not s.visible or s.npoints() == 0:
                 continue
-            yr = y_range(s.vertices, l, r)
+            yr = s.y_range(l, r)
             if yr is None:
                 continue
             # Taring only shifts a series, so it shifts its range too.
