@@ -83,11 +83,25 @@ class TestMainWindowStatusBar(unittest.TestCase):
             self.assertFalse(ms.isHidden())
 
             # A temporary message takes the whole bar, then gives it back.
-            w.statusBar().showMessage('FAKE-1 connected.')
+            sbar = w.statusBar()
+            sbar.showMessage('FAKE-1 connected.')
             self.assertTrue(ms.isHidden())
-            w.statusBar().clearMessage()
+            sbar.clearMessage()
             self.assertFalse(ms.isHidden())
             self.assertEqual(ms.value.text(), '2.0000')
+
+            # Moving the mouse outside the plots leaves a message alone; over
+            # a plot, the readout replaces it.
+            sbar.showMessage('FAKE-1 departed: unplugged', 10000)
+            w.plots.mouse_data.emit(None)
+            self.assertEqual(sbar.currentMessage(),
+                             'FAKE-1 departed: unplugged')
+            self.assertTrue(ms.isHidden())
+            w.plots.mouse_data.emit(MouseReadout('2026-12-03 17:49:14.0',
+                                                 1.7, 'Pressure (PSI)', 3.0))
+            self.assertEqual(sbar.currentMessage(), '')
+            self.assertFalse(ms.isHidden())
+            self.assertEqual(ms.value.text(), '3.0000')
         finally:
             w.shutdown()
             w.hide()

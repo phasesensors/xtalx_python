@@ -156,10 +156,11 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         # What's under the mouse, in fixed fields; sensors connecting and
-        # leaving are shown as temporary messages, which cover it.
+        # leaving are shown as temporary messages, which cover it until
+        # the mouse moves over a plot.
         self.mouse_status = MouseStatus(self.plots.y_labels())
         self.statusBar().addWidget(self.mouse_status)
-        self.plots.mouse_data.connect(self.mouse_status.set_readout)
+        self.plots.mouse_data.connect(self._mouse_moved)
         self.sensors.visibility_changed.connect(self._visibility_changed)
         self.sensors.selection_changed.connect(self._update_buttons)
         self.sensors.plus_clicked.connect(self._plus)
@@ -183,6 +184,16 @@ class MainWindow(QMainWindow):
         self.status_timer.start(STATUS_PERIOD_MS)
         self._update_recording_status()
         self._update_activity()
+
+    def _mouse_moved(self, readout):
+        '''
+        Shows what's under the mouse.  Over a plot, that's what the user
+        wants to see, so any message (a sensor connecting or leaving, which
+        the sensor list shows too) gives way to it.
+        '''
+        if readout is not None and self.statusBar().currentMessage():
+            self.statusBar().clearMessage()
+        self.mouse_status.set_readout(readout)
 
     def _close_window(self):
         w = QApplication.activeWindow()
