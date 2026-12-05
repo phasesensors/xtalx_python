@@ -11,7 +11,8 @@ from PySide6.QtWidgets import QApplication
 from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
 from xtalx.tools.p_sensor.xtalx_monitor_app import settings
 from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
-    APP_NAME, MainWindow, parse_args, wait_for_recorders)
+    APP_NAME, GB, MainWindow, default_memory_limit, default_memory_text,
+    memory_limit_bytes, parse_args, wait_for_recorders)
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import HISTORY_RATE_HZ
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import MSAA
 
@@ -28,7 +29,34 @@ class TestParseArgs(unittest.TestCase):
         self.assertEqual(args.history, 0)
         self.assertEqual(args.msaa, MSAA)
         self.assertIsNone(args.history_limit)
+        self.assertIsNone(args.memory_limit)
         self.assertEqual(qt_args, [])
+
+    def test_memory_limit(self):
+        args, _ = parse_args(['--memory-limit', '1.5'])
+        self.assertEqual(memory_limit_bytes(args.memory_limit), 1.5 * GB)
+        self.assertEqual(memory_limit_bytes(None), default_memory_limit())
+        for gb in ('0', '-1'):
+            stderr = io.StringIO()
+            with (contextlib.redirect_stderr(stderr),
+                  self.assertRaises(SystemExit)):
+                parse_args(['--memory-limit', gb])
+            self.assertIn('--memory-limit must be more than 0',
+                          stderr.getvalue())
+
+    def test_default_memory_limit(self):
+        # A quarter of physical memory, or no limit if that's unknown.
+        with mock.patch.object(app_module, 'physical_memory',
+                               return_value=8 * GB):
+            self.assertEqual(default_memory_limit(), 2 * GB)
+            self.assertIn('2.0 GB here', default_memory_text())
+        with mock.patch.object(app_module, 'physical_memory',
+                               return_value=None):
+            self.assertIsNone(default_memory_limit())
+            self.assertIsNone(memory_limit_bytes(None))
+            self.assertIn('none', default_memory_text())
+            # The help text is built without a size too.
+            parse_args([])
 
     def test_history_limit(self):
         args, _ = parse_args(['--history-limit', '512'])

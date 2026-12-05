@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout,
 import glotlib2.pyside6
 
 from xtalx.macos import activity, bundle
+from xtalx.tools.memory import physical_memory
 
 from . import model, settings, tiers
 from .controller_panel import ControllerPanel
@@ -79,7 +80,7 @@ class MainWindow(QMainWindow):
     '''
     def __init__(self, nsensors=1, seed=None, scan_usb=True,
                  fake_support=False, history_secs=0, msaa=MSAA,
-                 qsettings=None, history_limit=None):
+                 qsettings=None, history_limit=None, memory_limit=None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
@@ -138,7 +139,8 @@ class MainWindow(QMainWindow):
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
                                      record_fakes=fake_support,
-                                     history_limit=history_limit)
+                                     history_limit=history_limit,
+                                     memory_limit=memory_limit)
         follow_secs  = self._load_follow_secs()
         self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns,
                                  follow_secs=follow_secs)
@@ -534,6 +536,34 @@ def wait_for_recorders(recorders, poll_ms=SAVE_POLL_MS, offscreen=False):
     return not left()
 
 
+def default_memory_limit():
+    '''
+    Returns the default memory for the sensors' readings, in bytes: a
+    quarter of physical memory, or None (no limit) if its size is unknown.
+    '''
+    size = physical_memory()
+    return None if size is None else size // 4
+
+
+# Memory sizes are in binary gigabytes, as Macs' RAM is.
+GB = 2**30
+
+
+def default_memory_text():
+    limit = default_memory_limit()
+    if limit is None:
+        return "none, as this computer's memory size is unknown"
+    return 'a quarter of physical memory, %.1f GB here' % (limit / GB)
+
+
+def memory_limit_bytes(gb):
+    '''
+    Returns the memory limit in bytes for --memory-limit GB, or the default
+    if it wasn't given.
+    '''
+    return default_memory_limit() if gb is None else int(gb * GB)
+
+
 def parse_args(argv=None):
     '''
     Returns the parsed arguments and the ones left for Qt.
@@ -558,7 +588,13 @@ def parse_args(argv=None):
                         help="Keep at most about POINTS points of each "
                              "sensor's readings, thinning older ones and "
                              "dropping the oldest (at least %d), to test "
-                             "the history's tiers." % tiers.MIN_CAPACITY)
+                             "the history's tiers; overrides "
+                             "--memory-limit." % tiers.MIN_CAPACITY)
+    parser.add_argument('--memory-limit', type=float, metavar='GB',
+                        help="Memory for the sensors' readings, shared "
+                             "equally among them; older readings are "
+                             "thinned, and the oldest dropped, to fit "
+                             "(default: %s)." % default_memory_text())
     parser.add_argument('--msaa', type=int, default=MSAA, metavar='N',
                         help='Antialiasing samples per pixel (default %d); '
                              '0 turns it off, which draws long, noisy '
@@ -574,6 +610,8 @@ def parse_args(argv=None):
                 parser.error('--%s needs --enable-fake-support' % name)
     if args.msaa < 0:
         parser.error('--msaa must be 0 or more')
+    if args.memory_limit is not None and args.memory_limit <= 0:
+        parser.error('--memory-limit must be more than 0')
     if (args.history_limit is not None and
             args.history_limit < tiers.MIN_CAPACITY):
         parser.error('--history-limit must be at least %d'
@@ -609,7 +647,8 @@ def main(argv=None):
                      fake_support=args.enable_fake_support,
                      history_secs=args.history, msaa=args.msaa,
                      qsettings=QSettings(),
-                     history_limit=args.history_limit)
+                     history_limit=args.history_limit,
+                     memory_limit=memory_limit_bytes(args.memory_limit))
     try:
         w.show()
         rc = app.exec()
