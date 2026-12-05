@@ -8,15 +8,17 @@ for the sensors' readings.
 '''
 import math
 import time
+from collections import Counter
 
-from PySide6.QtCore import QPointF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QPainter,
-                           QPalette)
+                           QPalette, QRegion)
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFormLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QPushButton, QSizePolicy, QSlider,
-                               QSpinBox, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QSpinBox, QStyle, QStyleOptionSlider,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from . import tiers
 from .recorder import CHECKING
@@ -52,18 +54,25 @@ NO_SIZE_MAX = 32 * GB
 MAX_TICKS   = 16
 
 
-def secondary_label(text=''):
+def set_secondary_color(widget):
     '''
-    Returns a word-wrapped label in macOS's secondary label colour: the
-    text colour at half opacity.
+    Draws widget's text in macOS's secondary label colour: the text colour
+    at half opacity.
     '''
-    label = QLabel(text)
-    label.setWordWrap(True)
-    pal   = label.palette()
+    pal   = widget.palette()
     color = pal.color(QPalette.ColorRole.WindowText)
     color.setAlphaF(0.5)
     pal.setColor(QPalette.ColorRole.WindowText, color)
-    label.setPalette(pal)
+    widget.setPalette(pal)
+
+
+def secondary_label(text=''):
+    '''
+    Returns a word-wrapped label in macOS's secondary label colour.
+    '''
+    label = QLabel(text)
+    label.setWordWrap(True)
+    set_secondary_color(label)
     return label
 
 
@@ -231,6 +240,106 @@ class StatusDot(QWidget):
         p.setBrush(self.color)
         p.drawEllipse(QPointF(DOT_SIZE / 2, self.center_y()), DOT_SIZE / 2,
                       DOT_SIZE / 2)
+        p.end()
+
+
+class MemorySlider(QSlider):
+    '''
+    A horizontal slider that can tell where its groove is drawn.
+    '''
+    def __init__(self, parent=None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.centers = {}
+
+    def groove_center(self):
+        '''
+        Returns the height of the middle of the slider's groove, which its
+        handle slides along, as drawn at this widget's scale.
+        '''
+        scale = self.devicePixelRatioF()
+        key   = (scale, self.minimum(), self.maximum(), self.tickPosition(),
+                 self.tickInterval(), self.width(), self.height())
+        if key not in self.centers:
+            self.centers[key] = self._measure_groove(scale)
+        return self.centers[key]
+
+    def _measure_groove(self, scale):
+        '''
+        Draws a slider like this one into an image at scale, and returns
+        the middle of its groove: of the rows drawn in most of its columns.
+        A few columns also hold a tick mark or the handle.  macOS's style
+        says the groove is the whole widget, but draws it higher, leaving
+        room for the ticks below it.
+        '''
+        probe = QSlider(self.orientation())
+        probe.setRange(self.minimum(), self.maximum())
+        probe.setValue(self.minimum())
+        probe.setTickPosition(self.tickPosition())
+        probe.setTickInterval(self.tickInterval())
+        probe.resize(self.size())
+        img = QImage(max(1, round(self.width() * scale)),
+                     max(1, round(self.height() * scale)),
+                     QImage.Format.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(scale)
+        img.fill(Qt.GlobalColor.transparent)
+        probe.render(img, QPoint(), QRegion(),
+                     QWidget.RenderFlag.DrawChildren)
+        spans = Counter()
+        for x in range(img.width()):
+            rows = [y for y in range(img.height())
+                    if QColor.fromRgba(img.pixel(x, y)).alpha()]
+            if rows:
+                spans[rows[0], rows[-1]] += 1
+        if not spans:
+            opt = QStyleOptionSlider()
+            self.initStyleOption(opt)
+            r = self.style().subControlRect(
+                QStyle.ComplexControl.CC_Slider, opt,
+                QStyle.SubControl.SC_SliderGroove, self)
+            return r.top() + r.height() / 2
+        (first, last), _ = spans.most_common(1)[0]
+        return (first + last + 1) / 2 / scale
+
+
+class SliderEndLabel(QWidget):
+    '''
+    A label at one end of a MemorySlider, in the secondary label colour,
+    drawn with the middle of its ink (capitals and digits) level with the
+    middle of the slider's groove.  A QLabel centres its whole line instead,
+    which leaves room for descenders and so sits lower.
+    '''
+    def __init__(self, text, slider, parent=None):
+        super().__init__(parent)
+        self._text   = text
+        self.slider  = slider
+        self.fm      = QFontMetricsF(self.font())
+        self.centers = {}
+        set_secondary_color(self)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed,
+                           QSizePolicy.Policy.Fixed)
+
+    def text(self):
+        return self._text
+
+    def sizeHint(self):
+        return QSize(math.ceil(self.fm.horizontalAdvance(self._text)),
+                     max(self.slider.sizeHint().height(),
+                         math.ceil(self.fm.height())))
+
+    def ink_center(self):
+        scale = self.devicePixelRatioF()
+        if scale not in self.centers:
+            self.centers[scale] = ink_center(self.font(), self._text,
+                                             scale)
+        return self.centers[scale]
+
+    def paintEvent(self, _event):
+        groove = self.mapFromGlobal(self.slider.mapToGlobal(
+            QPointF(0, self.slider.groove_center()))).y()
+        top = groove - self.ink_center()
+        p = QPainter(self)
+        p.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        p.drawText(QPointF(0, top + self.fm.ascent()), self._text)
         p.end()
 
 
@@ -426,7 +535,7 @@ class MemoryBox(QGroupBox):
         # limit goes no lower than one step, which the low end's label
         # gives.
         steps       = self.max_bytes // MEMORY_STEP
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider = MemorySlider()
         self.slider.setRange(0, steps)
         self.slider.setSingleStep(1)
         self.slider.setPageStep(GB // MEMORY_STEP)
@@ -439,8 +548,8 @@ class MemoryBox(QGroupBox):
                              max(1, round(limit / MEMORY_STEP)))
         self.slider.valueChanged.connect(self._value_changed)
         self.slider.sliderReleased.connect(self._apply)
-        self.ends = (secondary_label(size_text(MEMORY_STEP)),
-                     secondary_label(size_text(self.max_bytes)))
+        self.ends = (SliderEndLabel(size_text(MEMORY_STEP), self.slider),
+                     SliderEndLabel(size_text(self.max_bytes), self.slider))
         right = QHBoxLayout()
         right.addWidget(self.ends[0])
         right.addWidget(self.slider, 1)

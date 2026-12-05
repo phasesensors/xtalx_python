@@ -110,6 +110,9 @@ class TestMemoryBox(unittest.TestCase):
         # The low end is the lowest limit that can be chosen, not 0.
         box = self.make_box(memory_limit=2 * GB)
         self.assertEqual([end.text() for end in box.ends], ['256 M', '6 GB'])
+        box.slider.resize(260, box.slider.sizeHint().height())
+        self.assertGreater(box.slider.groove_center(), 0)
+        self.assertLess(box.slider.groove_center(), box.slider.height())
 
     def test_odd_limit_shown_as_is(self):
         # A limit from --memory-limit between steps isn't changed until the
