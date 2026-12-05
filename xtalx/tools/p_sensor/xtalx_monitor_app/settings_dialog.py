@@ -446,9 +446,11 @@ class MemoryBox(QGroupBox):
         right.addWidget(self.slider, 1)
         right.addWidget(self.ends[1])
 
+        # Keep the name clear of the slider by about the width of "0 GB".
         row = QHBoxLayout()
         row.addLayout(left)
-        row.addStretch()
+        row.addSpacing(round(QFontMetricsF(self.font()).horizontalAdvance(
+            '0 GB')))
         row.addLayout(right, 1)
 
         self.reach = secondary_label()
