@@ -168,8 +168,9 @@ class TestCheck(TempDatabases):
         warnings = self.local.check()
         self.assertEqual(len(warnings), 2)
         self.assertIn('no sensor_data/xtalx_data measurement', warnings[0])
-        self.assertEqual(warnings[1], 'the monitor expects port 4000; set '
-                                      '4100 in its Settings')
+        self.assertEqual(warnings[1], 'the monitor records to port 4000, '
+                                      'not 4100; set "port 4000" in '
+                                      'server.cfg')
 
 
 class TestCommand(TempDatabases):

@@ -126,18 +126,18 @@ class MainWindow(QMainWindow):
         self.qsettings    = qsettings
         self.recorders    = {}
         self.checkers     = {}
-        self.rec_settings = {}
+        self.rec_enabled  = {}
         for dest in settings.DESTINATIONS:
-            ds = (settings.load(qsettings, dest) if qsettings is not None
-                  else settings.DestinationSettings(port=dest.port))
-            rec = Recorder(ds.host, ds.port)
-            rec.set_enabled(ds.enabled)
+            enabled = (qsettings is not None and
+                       settings.load_enabled(qsettings, dest))
+            rec = Recorder(port=dest.port)
+            rec.set_enabled(enabled)
             self.recorders[dest.key]    = rec
             self.checkers[dest.key]     = ConnectionChecker(rec,
                                                             dest.reflector)
-            self.rec_settings[dest.key] = ds
-        self.rec_since = {k: time.monotonic() for k, ds in
-                          self.rec_settings.items() if ds.enabled}
+            self.rec_enabled[dest.key]  = enabled
+        self.rec_since = {k: time.monotonic() for k, enabled in
+                          self.rec_enabled.items() if enabled}
         self.settings_dialog = None
         # While recording, macOS mustn't sleep or nap the monitor.
         self.activity = activity.Activity('Recording sensor readings')
@@ -239,7 +239,7 @@ class MainWindow(QMainWindow):
     def _show_settings(self):
         if self.settings_dialog is None:
             self.settings_dialog = SettingsDialog(
-                [(dest, self.rec_settings[dest.key], self.recorders[dest.key],
+                [(dest, self.rec_enabled[dest.key], self.recorders[dest.key],
                   self.checkers[dest.key])
                  for dest in settings.DESTINATIONS],
                 (self.monitor, slider_max(physical_memory())), self)
@@ -254,20 +254,19 @@ class MainWindow(QMainWindow):
         if self.qsettings is not None:
             settings.save_memory_limit(self.qsettings, limit)
 
-    def _recording_changed(self, dest, ds):
-        old = self.rec_settings[dest.key]
-        if ds.enabled and not old.enabled:
+    def _recording_changed(self, dest, enabled):
+        if enabled and not self.rec_enabled[dest.key]:
             self.rec_since[dest.key] = time.monotonic()
-        elif not ds.enabled:
+        elif not enabled:
             self.rec_since.pop(dest.key, None)
-        self.rec_settings[dest.key] = ds
+        self.rec_enabled[dest.key] = enabled
         if self.qsettings is not None:
-            settings.save(self.qsettings, dest, ds)
+            settings.save_enabled(self.qsettings, dest, enabled)
         self._update_recording_status()
         self._update_activity()
 
     def _update_activity(self):
-        if any(ds.enabled for ds in self.rec_settings.values()):
+        if any(self.rec_enabled.values()):
             self.activity.begin()
         else:
             self.activity.end()
@@ -281,7 +280,7 @@ class MainWindow(QMainWindow):
         names = []
         stuck = False
         for dest in settings.DESTINATIONS:
-            if not self.rec_settings[dest.key].enabled:
+            if not self.rec_enabled[dest.key]:
                 continue
             since = self.rec_since.get(dest.key)
             if any(stalled(st, now, since) for st in

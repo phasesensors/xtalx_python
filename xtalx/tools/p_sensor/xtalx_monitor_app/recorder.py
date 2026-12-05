@@ -6,8 +6,8 @@ Recording sensors' readings to simple_tsdb.
 The monitor can record to two destinations, each switched on or off on its
 own: a local tsdbserver, which keeps the readings on this computer, and a
 tsdbreflector, which forwards them to a remote server (keeping them locally
-only while the remote can't be reached).  Both take writes the same way,
-so each is a Recorder with a host and port.
+only while the remote can't be reached).  Both run on this computer, at
+HOST, and take writes the same way, so each is a Recorder with a port.
 
 A Recorder sends each sensor's readings through a PushQueue of its own,
 with its own connection, as a separate logging process per sensor would:
@@ -28,9 +28,11 @@ from simple_tsdb.client import (ConnectionClosedException, StatusCode,
 DATABASE    = 'sensor_data'
 MEASUREMENT = 'xtalx_data'
 
-# The usual ports: a local tsdbserver and a local tsdbreflector both listen
-# on 4000 unless their configuration says otherwise, so one of them has to
-# move, and not to 4001, the default for the tsdbserver's info socket.
+# The ports the monitor records to: a local tsdbserver and a local
+# tsdbreflector both listen on 4000 unless their configuration says
+# otherwise, so one of them has to move, and not to 4001, the default for
+# the tsdbserver's info socket.
+HOST           = '127.0.0.1'
 LOCAL_PORT     = 4000
 REFLECTOR_PORT = 4002
 
@@ -268,7 +270,7 @@ class Recorder:
     make_queue makes a PushQueue from (host, port, push_cb=...); tests
     replace it.
     '''
-    def __init__(self, host='127.0.0.1', port=LOCAL_PORT,
+    def __init__(self, host=HOST, port=LOCAL_PORT,
                  make_queue=simple_tsdb.PushQueue):
         self.host       = host
         self.port       = port

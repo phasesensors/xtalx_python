@@ -260,8 +260,7 @@ class TestWaitForRecorders(unittest.TestCase):
 
     def test_shutdown_closes_recorders(self):
         w = MainWindow(scan_usb=False)
-        w._recording_changed(settings.LOCAL,
-                             settings.DestinationSettings(True))
+        w._recording_changed(settings.LOCAL, True)
         w.recorders['local'].set_enabled(True)
         w.shutdown()
         self.assertFalse(w.recorders['local'].enabled)

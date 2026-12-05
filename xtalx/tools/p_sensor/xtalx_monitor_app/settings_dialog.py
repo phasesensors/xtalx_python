@@ -3,8 +3,8 @@
 '''
 The Settings dialog: the memory limit for the sensors' readings; and for
 each recording destination, whether its server answers, a button that
-turns recording on or off, the server's host and port, and how each
-sensor's readings are getting on.
+turns recording on or off, and how each sensor's readings are getting
+on.
 '''
 import math
 import time
@@ -13,16 +13,15 @@ from collections import Counter
 from PySide6.QtCore import QPoint, QPointF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QPainter,
                            QPalette, QRegion)
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFormLayout,
-                               QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QPushButton, QSizePolicy, QSlider,
-                               QSpinBox, QStyle, QStyleOptionSlider,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QGroupBox,
+                               QHBoxLayout, QHeaderView, QLabel,
+                               QPushButton, QSizePolicy, QSlider, QStyle,
+                               QStyleOptionSlider, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import tiers
 from .recorder import CHECKING
-from .settings import GB, DestinationSettings
+from .settings import GB
 
 
 REFRESH_MS = 1000
@@ -369,18 +368,18 @@ def summary(enabled, statuses, now, since):
 
 class DestinationBox(QGroupBox):
     '''
-    One destination's controls.  changed is emitted with the destination's
-    new DestinationSettings whenever the user changes them.  checker is the
+    One destination's controls.  changed is emitted with whether recording
+    there is on whenever the user turns it on or off.  checker is the
     destination's ConnectionChecker.
     '''
-    changed = Signal(object)
+    changed = Signal(bool)
 
-    def __init__(self, dest, ds, recorder, checker, parent=None):
+    def __init__(self, dest, enabled, recorder, checker, parent=None):
         super().__init__(dest.title, parent)
         self.dest     = dest
         self.recorder = recorder
         self.checker  = checker
-        self.since    = time.monotonic() if ds.enabled else None
+        self.since    = time.monotonic() if enabled else None
 
         about = QLabel(dest.description)
         about.setWordWrap(True)
@@ -399,7 +398,7 @@ class DestinationBox(QGroupBox):
         # is drawn highlighted while checked.  A dialog's push buttons are
         # also default buttons (drawn highlighted, pressed by Return) unless
         # told otherwise; this isn't.
-        self.enabled = ds.enabled
+        self.enabled = enabled
         self.button  = QPushButton()
         self.button.setAutoDefault(False)
         self.button.clicked.connect(lambda: self._toggled(not self.enabled))
@@ -408,16 +407,6 @@ class DestinationBox(QGroupBox):
         top = QHBoxLayout()
         top.addWidget(self.button)
         top.addWidget(self.status, 1)
-
-        self.host = QLineEdit(ds.host)
-        self.host.editingFinished.connect(self._address_changed)
-        self.port = QSpinBox()
-        self.port.setRange(1, 65535)
-        self.port.setValue(ds.port)
-        self.port.editingFinished.connect(self._address_changed)
-        form = QFormLayout()
-        form.addRow('Host:', self.host)
-        form.addRow('Port:', self.port)
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
@@ -433,15 +422,9 @@ class DestinationBox(QGroupBox):
         layout.addWidget(about)
         layout.addLayout(conn)
         layout.addLayout(top)
-        layout.addLayout(form)
         layout.addWidget(self.table)
         self._update_button()
         self.refresh()
-
-    def settings(self):
-        return DestinationSettings(self.enabled,
-                                   self.host.text().strip(),
-                                   self.port.value())
 
     def _toggled(self, enabled):
         self.enabled = enabled
@@ -449,19 +432,7 @@ class DestinationBox(QGroupBox):
         self.recorder.set_enabled(enabled)
         self._update_button()
         self.refresh()
-        self.changed.emit(self.settings())
-
-    def _address_changed(self):
-        ds = self.settings()
-        if not ds.host:
-            self.host.setText(self.recorder.host)
-            return
-        if (ds.host, ds.port) == (self.recorder.host, self.recorder.port):
-            return
-        self.recorder.set_address(ds.host, ds.port)
-        self.checker.start()
-        self.refresh()
-        self.changed.emit(ds)
+        self.changed.emit(enabled)
 
     def _update_button(self):
         self.button.setText('Stop recording' if self.enabled
@@ -626,11 +597,11 @@ class MemoryBox(QGroupBox):
 class SettingsDialog(QDialog):
     '''
     The Settings dialog, for the destinations in boxes: (Destination,
-    DestinationSettings, Recorder, ConnectionChecker) tuples, and, if
+    enabled, Recorder, ConnectionChecker) tuples, and, if
     memory is given, a (Monitor, max_bytes) pair for the MemoryBox.  While
     it's shown, it checks that each destination's server answers.  changed
-    is emitted with (Destination, DestinationSettings) when the user
-    changes one, and memory_changed with the new memory limit, in bytes.
+    is emitted with (Destination, enabled) when the user turns one on or
+    off, and memory_changed with the new memory limit, in bytes.
     It isn't modal, so it can stay open to watch the recording, and has no
     buttons of its own: it's closed like any window.
     '''
@@ -647,10 +618,10 @@ class SettingsDialog(QDialog):
             self.memory = MemoryBox(*memory)
             self.memory.changed.connect(self.memory_changed)
             layout.addWidget(self.memory)
-        for dest, ds, rec, checker in boxes:
-            box = DestinationBox(dest, ds, rec, checker)
+        for dest, enabled, rec, checker in boxes:
+            box = DestinationBox(dest, enabled, rec, checker)
             box.changed.connect(
-                lambda ds, dest=dest: self.changed.emit(dest, ds))
+                lambda enabled, dest=dest: self.changed.emit(dest, enabled))
             layout.addWidget(box)
             self.boxes.append(box)
         self.resize(560, 760 if memory is not None else 600)

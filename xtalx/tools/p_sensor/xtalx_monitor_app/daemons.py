@@ -15,11 +15,11 @@ the recorder module), which xtalx.daemons has the system run:
 Both roots are in DATABASES_DIR, ~/.xtalx/xtalx_monitor_app/databases.
 
 Set the roots up first with tsdbcli2: --init-root, the database and the
-measurement the monitor records to, a port in local_stsdb's server.cfg
-if it isn't to be 4000, and reflector_stsdb's reflector.cfg, whose port
-mustn't clash with the server's port or its info port (4001 by default).
-The monitor expects ports 4000 and 4002 unless its Settings say
-otherwise.  The daemons run the tsdbserver and tsdbreflector on the PATH.
+measurement the monitor records to, and reflector_stsdb's reflector.cfg.
+The monitor records to ports 4000 and 4002 on this computer: 4000 is the
+tsdbserver's default, and the reflector's port must be set to 4002 (4001
+is the tsdbserver's info port by default).  The daemons run the
+tsdbserver and tsdbreflector on the PATH.
 '''
 import os
 
@@ -75,7 +75,7 @@ class DatabaseDaemon(Daemon):
     A simple_tsdb program serving the root root_name in databases_dir:
     tsdbserver, configured by server.cfg (which it may do without), or, if
     reflector, tsdbreflector, configured by reflector.cfg.  monitor_port
-    is the port the monitor records to by default.  others are the
+    is the port the monitor records to.  others are the
     monitor's other databases, whose ports it mustn't clash with.
     '''
     def __init__(self, name, description, root_name, reflector,
@@ -132,7 +132,7 @@ class DatabaseDaemon(Daemon):
         '''
         Checks the root, and that its ports don't clash with those of the
         monitor's other databases that exist.  Warns if the monitor's
-        measurement is missing or the port isn't the monitor's default.
+        measurement is missing or the port isn't the monitor's.
         '''
         infos = {self.name: self.root_info()}
         for other in self.others:
@@ -150,8 +150,10 @@ class DatabaseDaemon(Daemon):
                             "record there until it's made"
                             % (DATABASE, MEASUREMENT))
         if info.port != self.monitor_port:
-            warnings.append('the monitor expects port %d; set %d in its '
-                            'Settings' % (self.monitor_port, info.port))
+            warnings.append('the monitor records to port %d, not %d; set '
+                            '"port %d" in %s'
+                            % (self.monitor_port, info.port,
+                               self.monitor_port, self.cfg_name))
         return warnings
 
     def command(self, debug=False):
