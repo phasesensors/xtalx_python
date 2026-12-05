@@ -2,6 +2,7 @@
 # All rights reserved.
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -240,6 +241,8 @@ class TestMainWindowRecording(unittest.TestCase):
         self.assertEqual(w.recording_status(),
                          ('Recording: local, off-site', False))
 
+    @unittest.skipUnless(sys.platform == 'darwin',
+                         'Activity only holds on macOS.')
     def test_activity_while_recording(self):
         w = self.make_window()
         self.assertFalse(w.activity.held)
