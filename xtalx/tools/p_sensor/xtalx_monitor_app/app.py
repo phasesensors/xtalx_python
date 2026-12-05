@@ -33,7 +33,8 @@ from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
 from .recorder import ConnectionChecker, Recorder
 from .sensor_list import SensorListPanel
 from .status_bar import MouseStatus
-from .settings_dialog import SettingsDialog, stalled
+from .settings import GB
+from .settings_dialog import SettingsDialog, slider_max, stalled
 
 
 APP_NAME          = 'XtalX Monitor'
@@ -240,11 +241,18 @@ class MainWindow(QMainWindow):
             self.settings_dialog = SettingsDialog(
                 [(dest, self.rec_settings[dest.key], self.recorders[dest.key],
                   self.checkers[dest.key])
-                 for dest in settings.DESTINATIONS], self)
+                 for dest in settings.DESTINATIONS],
+                (self.monitor, slider_max(physical_memory())), self)
             self.settings_dialog.changed.connect(self._recording_changed)
+            self.settings_dialog.memory_changed.connect(
+                self._memory_changed)
         self.settings_dialog.show()
         self.settings_dialog.raise_()
         self.settings_dialog.activateWindow()
+
+    def _memory_changed(self, limit):
+        if self.qsettings is not None:
+            settings.save_memory_limit(self.qsettings, limit)
 
     def _recording_changed(self, dest, ds):
         old = self.rec_settings[dest.key]
@@ -557,10 +565,6 @@ def default_memory_limit():
     return None if size is None else size // 4
 
 
-# Memory sizes are in binary gigabytes, as Macs' RAM is.
-GB = 2**30
-
-
 def default_memory_text():
     limit = default_memory_limit()
     if limit is None:
@@ -568,12 +572,15 @@ def default_memory_text():
     return 'a quarter of physical memory, %.1f GB here' % (limit / GB)
 
 
-def memory_limit_bytes(gb):
+def memory_limit_bytes(gb, qs=None):
     '''
-    Returns the memory limit in bytes for --memory-limit GB, or the default
-    if it wasn't given.
+    Returns the memory limit in bytes: --memory-limit GB if given, else the
+    one saved in the QSettings qs, else the default.
     '''
-    return default_memory_limit() if gb is None else int(gb * GB)
+    if gb is not None:
+        return int(gb * GB)
+    saved = None if qs is None else settings.load_memory_limit(qs)
+    return default_memory_limit() if saved is None else saved
 
 
 def parse_args(argv=None):
@@ -606,7 +613,8 @@ def parse_args(argv=None):
                         help="Memory for the sensors' readings, shared "
                              "equally among them; older readings are "
                              "thinned, and the oldest dropped, to fit "
-                             "(default: %s)." % default_memory_text())
+                             "(default: as last set in Settings, else %s)."
+                             % default_memory_text())
     parser.add_argument('--msaa', type=int, default=MSAA, metavar='N',
                         help='Antialiasing samples per pixel (default %d); '
                              '0 turns it off, which draws long, noisy '
@@ -654,13 +662,13 @@ def main(argv=None):
     app = QApplication([APP_NAME] + qt_args)
     # The Dock and window icon.
     app.setWindowIcon(QIcon(ICON_PNG))
+    qs  = open_settings()
     w   = MainWindow(nsensors=args.sensors, seed=args.seed,
                      scan_usb=not args.no_usb,
                      fake_support=args.enable_fake_support,
                      history_secs=args.history, msaa=args.msaa,
-                     qsettings=open_settings(),
-                     history_limit=args.history_limit,
-                     memory_limit=memory_limit_bytes(args.memory_limit))
+                     qsettings=qs, history_limit=args.history_limit,
+                     memory_limit=memory_limit_bytes(args.memory_limit, qs))
     try:
         w.show()
         rc = app.exec()

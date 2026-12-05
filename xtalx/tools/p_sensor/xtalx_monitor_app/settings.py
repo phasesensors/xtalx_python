@@ -2,8 +2,9 @@
 # All rights reserved.
 '''
 The monitor's saved settings: for each recording destination, whether it
-is on and its host and port.  They are kept in a QSettings, which main()
-makes for the application (on macOS, a file in ~/Library/Preferences).
+is on and its host and port, and the memory limit for the sensors'
+readings.  They are kept in a QSettings, which main() makes for the
+application (on macOS, a file in ~/Library/Preferences).
 '''
 from .recorder import LOCAL_PORT, REFLECTOR_PORT
 
@@ -38,6 +39,9 @@ REFLECTOR = Destination(
 DESTINATIONS = (LOCAL, REFLECTOR)
 
 DEFAULT_HOST = '127.0.0.1'
+
+# Memory sizes are in binary gigabytes, as Macs' RAM is.
+GB = 2**30
 
 
 class DestinationSettings:
@@ -76,4 +80,22 @@ def save(qs, dest, ds):
     qs.setValue(prefix + 'enabled', ds.enabled)
     qs.setValue(prefix + 'host', ds.host)
     qs.setValue(prefix + 'port', ds.port)
+    qs.sync()
+
+
+def load_memory_limit(qs):
+    '''
+    Returns the memory limit for the sensors' readings saved in the
+    QSettings qs, in bytes, or None if none is saved.
+    '''
+    limit = qs.value('memory/limit_bytes', 0, type=int)
+    return limit if limit > 0 else None
+
+
+def save_memory_limit(qs, limit):
+    '''
+    Saves the memory limit for the sensors' readings, in bytes, in the
+    QSettings qs.
+    '''
+    qs.setValue('memory/limit_bytes', int(limit))
     qs.sync()

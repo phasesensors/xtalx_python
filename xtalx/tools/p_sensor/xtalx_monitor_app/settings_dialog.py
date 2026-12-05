@@ -3,7 +3,8 @@
 '''
 The Settings dialog: for each recording destination, whether its server
 answers, a button that turns recording on or off, the server's host and
-port, and how each sensor's readings are getting on.
+port, and how each sensor's readings are getting on; and the memory limit
+for the sensors' readings.
 '''
 import math
 import time
@@ -13,12 +14,13 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QPainter,
                            QPalette)
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFormLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QPushButton, QSizePolicy, QSpinBox,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout,
-                               QWidget)
+                               QLineEdit, QPushButton, QSizePolicy, QSlider,
+                               QSpinBox, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
+from . import tiers
 from .recorder import CHECKING
-from .settings import DestinationSettings
+from .settings import GB, DestinationSettings
 
 
 REFRESH_MS = 1000
@@ -39,6 +41,88 @@ ERROR_COLOR     = QColor('#ff3b30')
 CHECKING_COLOR  = QColor('#8e8e93')
 DOT_SIZE        = 10
 DOT_SPACING     = 5
+
+
+# The memory limit's slider: steps of MEMORY_STEP bytes, up to three
+# quarters of physical memory (or NO_SIZE_MAX if that's unknown), with
+# evenly spaced ticks at whole GB, at most MAX_TICKS of them.
+MEMORY_STEP = GB // 4
+NO_SIZE_MAX = 32 * GB
+MAX_TICKS   = 16
+
+
+def secondary_label(text=''):
+    '''
+    Returns a word-wrapped label in macOS's secondary label colour: the
+    text colour at half opacity.
+    '''
+    label = QLabel(text)
+    label.setWordWrap(True)
+    pal   = label.palette()
+    color = pal.color(QPalette.ColorRole.WindowText)
+    color.setAlphaF(0.5)
+    pal.setColor(QPalette.ColorRole.WindowText, color)
+    label.setPalette(pal)
+    return label
+
+
+def slider_max(physical):
+    '''
+    Returns the most the memory limit can be set to, in bytes, for a
+    computer with physical bytes of memory (None if unknown): three
+    quarters of it, in whole steps, leaving the rest for the system and
+    the app itself.
+    '''
+    if physical is None:
+        return NO_SIZE_MAX
+    return max(GB, physical * 3 // 4 // MEMORY_STEP * MEMORY_STEP)
+
+
+def tick_gb(max_bytes):
+    '''
+    Returns the gap between the slider's ticks, in whole GB: 1, 2, 4...,
+    the smallest giving at most MAX_TICKS.
+    '''
+    gap = 1
+    while max_bytes / GB / gap > MAX_TICKS:
+        gap *= 2
+    return gap
+
+
+def gb_text(nbytes):
+    return '%g GB' % round(nbytes / GB, 2)
+
+
+def duration_text(secs):
+    '''
+    Returns secs as a rough duration, e.g. "40 minutes" or "2.5 days".
+    '''
+    for unit, size, limit in (('second', 1, 120), ('minute', 60, 120),
+                              ('hour', 3600, 48), ('day', 86400, 60),
+                              ('month', 30.44 * 86400, 24)):
+        n = secs / size
+        if n < limit:
+            break
+    else:
+        unit, n = 'year', secs / (365.25 * 86400)
+    text = '%.1f' % n if n < 10 else '%.0f' % n
+    if text.endswith('.0'):
+        text = text[:-2]
+    return '%s %s%s' % (text, unit, '' if text == '1' else 's')
+
+
+def reach_text(points, nsensors, rate):
+    '''
+    Returns what a history of points points buys, for nsensors sensors
+    taking rate readings a second: how far back full detail and the
+    overview go.
+    '''
+    full, total = tiers.reach(points)
+    who = ('one sensor' if nsensors <= 1 else '%u sensors' % nsensors)
+    return ('With %s at about %g readings a second: full detail for the '
+            'last %s, and an overview going back about %s.'
+            % (who, round(rate, 1), duration_text(full / rate),
+               duration_text(total / rate)))
 
 
 def age_text(last_push, now):
@@ -185,18 +269,11 @@ class DestinationBox(QGroupBox):
         about = QLabel(dest.description)
         about.setWordWrap(True)
 
-        # Whether the server answers, in macOS's secondary label colour:
-        # the text colour at half opacity.
-        self.connection = QLabel()
-        self.connection.setWordWrap(True)
+        # Whether the server answers.
+        self.connection = secondary_label()
         self.connection.setAlignment(Qt.AlignmentFlag.AlignLeft |
                                      Qt.AlignmentFlag.AlignTop)
         self.dot        = StatusDot(self.connection.font())
-        pal       = self.connection.palette()
-        secondary = pal.color(QPalette.ColorRole.WindowText)
-        secondary.setAlphaF(0.5)
-        pal.setColor(QPalette.ColorRole.WindowText, secondary)
-        self.connection.setPalette(pal)
         conn = QHBoxLayout()
         conn.setSpacing(DOT_SPACING)
         conn.addWidget(self.dot, 0, Qt.AlignmentFlag.AlignTop)
@@ -305,18 +382,135 @@ class DestinationBox(QGroupBox):
                 self.table.setItem(row, col, item)
 
 
+class MemoryBox(QGroupBox):
+    '''
+    The memory limit for the sensors' readings, set with a slider from 0
+    to max_bytes in MEMORY_STEP steps, as in macOS's own settings: its name
+    and value on the left, the slider and its ends on the right, and what
+    the limit buys below.  A new limit is given to monitor when the slider
+    is let go (or moved by keyboard), since lowering it thins readings for
+    good; changed is then emitted with it, in bytes.  With --history-limit
+    the limit doesn't apply, and the slider is disabled.
+    '''
+    changed = Signal(object)
+
+    def __init__(self, monitor, max_bytes, parent=None):
+        super().__init__('Memory', parent)
+        self.monitor   = monitor
+        self.max_bytes = max(max_bytes, monitor.memory_limit or 0)
+        self.proposed  = None
+
+        about = QLabel(
+            "The plots keep each sensor's readings in memory, sharing this "
+            'limit equally.  To stay within it, older readings are thinned, '
+            'and the oldest dropped.  Lowering it thins readings at once, '
+            "and raising it again won't bring them back.")
+        about.setWordWrap(True)
+
+        name       = QLabel('Limit for readings')
+        self.value = secondary_label()
+        left = QVBoxLayout()
+        left.setSpacing(2)
+        left.addWidget(name)
+        left.addWidget(self.value)
+
+        # The scale starts at 0 so that the ticks fall on whole GB, but the
+        # limit goes no lower than one step.
+        steps       = self.max_bytes // MEMORY_STEP
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(0, steps)
+        self.slider.setSingleStep(1)
+        self.slider.setPageStep(GB // MEMORY_STEP)
+        self.slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        self.slider.setTickInterval(tick_gb(self.max_bytes) * GB //
+                                    MEMORY_STEP)
+        self.slider.setMinimumWidth(260)
+        limit = monitor.memory_limit
+        self.slider.setValue(steps if limit is None else
+                             max(1, round(limit / MEMORY_STEP)))
+        self.slider.valueChanged.connect(self._value_changed)
+        self.slider.sliderReleased.connect(self._apply)
+        right = QHBoxLayout()
+        right.addWidget(secondary_label('0 GB'))
+        right.addWidget(self.slider, 1)
+        right.addWidget(secondary_label(gb_text(self.max_bytes)))
+
+        row = QHBoxLayout()
+        row.addLayout(left)
+        row.addStretch()
+        row.addLayout(right, 1)
+
+        self.reach = secondary_label()
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(about)
+        layout.addLayout(row)
+        layout.addWidget(self.reach)
+
+        if monitor.history_limit is not None:
+            self.slider.setEnabled(False)
+        self.refresh()
+
+    def limit(self):
+        '''
+        Returns the limit shown: the slider's while it's being moved, else
+        the monitor's.
+        '''
+        if self.proposed is not None:
+            return self.proposed
+        return self.monitor.memory_limit
+
+    def _value_changed(self, value):
+        if value < 1:
+            self.slider.setValue(1)
+            return
+        self.proposed = value * MEMORY_STEP
+        if not self.slider.isSliderDown():
+            self._apply()
+        else:
+            self.refresh()
+
+    def _apply(self):
+        limit         = self.slider.value() * MEMORY_STEP
+        self.proposed = None
+        if limit != self.monitor.memory_limit:
+            self.monitor.set_memory_limit(limit)
+            self.changed.emit(limit)
+        self.refresh()
+
+    def refresh(self):
+        m = self.monitor
+        if m.history_limit is not None:
+            self.value.setText('%u points per sensor, set by '
+                               '--history-limit' % m.history_limit)
+            points = m.history_limit
+        else:
+            limit = self.limit()
+            if limit is None:
+                self.value.setText('No limit')
+                self.reach.setText('')
+                return
+            self.value.setText(gb_text(limit))
+            points = m.share(limit)
+        self.reach.setText(reach_text(points, len(m.entries),
+                                      m.reading_rate()))
+
+
 class SettingsDialog(QDialog):
     '''
     The Settings dialog, for the destinations in boxes: (Destination,
-    DestinationSettings, Recorder, ConnectionChecker) tuples.  While it's
-    shown, it checks that each destination's server answers.  changed is
-    emitted with (Destination, DestinationSettings) when the user changes
-    one.  It isn't modal, so it can stay open to watch the recording, and
-    has no buttons of its own: it's closed like any window.
+    DestinationSettings, Recorder, ConnectionChecker) tuples, and, if
+    memory is given, a (Monitor, max_bytes) pair for the MemoryBox.  While
+    it's shown, it checks that each destination's server answers.  changed
+    is emitted with (Destination, DestinationSettings) when the user
+    changes one, and memory_changed with the new memory limit, in bytes.
+    It isn't modal, so it can stay open to watch the recording, and has no
+    buttons of its own: it's closed like any window.
     '''
-    changed = Signal(object, object)
+    changed        = Signal(object, object)
+    memory_changed = Signal(object)
 
-    def __init__(self, boxes, parent=None):
+    def __init__(self, boxes, memory=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Settings')
         self.boxes = []
@@ -327,7 +521,12 @@ class SettingsDialog(QDialog):
                 lambda ds, dest=dest: self.changed.emit(dest, ds))
             layout.addWidget(box)
             self.boxes.append(box)
-        self.resize(560, 600)
+        self.memory = None
+        if memory is not None:
+            self.memory = MemoryBox(*memory)
+            self.memory.changed.connect(self.memory_changed)
+            layout.addWidget(self.memory)
+        self.resize(560, 760 if memory is not None else 600)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -336,6 +535,8 @@ class SettingsDialog(QDialog):
         for box in self.boxes:
             box.check()
             box.refresh()
+        if self.memory is not None:
+            self.memory.refresh()
 
     def showEvent(self, event):
         self.refresh()
