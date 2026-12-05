@@ -131,32 +131,6 @@ class TestRecorder(unittest.TestCase):
                           for p in self.servers.written(addr, 'S-1')],
                          [1, 2])
 
-    def test_new_address(self):
-        self.servers.gate.clear()
-        self.rec.set_enabled(True)
-        self.rec.record('S-1', {'time_ns': 1})
-        self.rec.set_address('127.0.0.1', 4001)
-        self.assertEqual(self.rec.closing(), 1)
-        self.rec.record('S-1', {'time_ns': 2})
-        self.servers.gate.set()
-
-        # The old queue sends what it had to the old address and ends.
-        wait_for(lambda: self.rec.closing() == 0)
-        self.assertEqual(
-            self.servers.written(('127.0.0.1', 4000), 'S-1'),
-            [{'time_ns': 1}])
-        wait_for(lambda: self.servers.written(('127.0.0.1', 4001), 'S-1'))
-        self.assertEqual(
-            self.servers.written(('127.0.0.1', 4001), 'S-1'),
-            [{'time_ns': 2}])
-
-    def test_same_address_keeps_queues(self):
-        self.rec.set_enabled(True)
-        self.rec.record('S-1', {'time_ns': 1})
-        self.rec.set_address('127.0.0.1', 4000)
-        self.assertEqual(self.rec.closing(), 0)
-        self.assertEqual(list(self.rec.status()), ['S-1'])
-
     def test_close_sends_everything_then_ends(self):
         self.servers.gate.clear()
         self.rec.set_enabled(True)
@@ -375,15 +349,6 @@ class TestConnectionChecker(unittest.TestCase):
         self.assertEqual(self.check(), 'Connection closed')
         self.assertTrue(self.server.clients[0].closed)
         self.assertIsNone(self.checker.client)
-
-    def test_new_address(self):
-        self.check()
-        self.rec.set_address('127.0.0.1', 4100)
-        self.assertEqual(self.checker.result(), CHECKING)
-        self.assertIsNone(self.check())
-        self.assertTrue(self.server.clients[0].closed)
-        self.assertEqual(self.server.connects,
-                         [('127.0.0.1', 4000), ('127.0.0.1', 4100)])
 
     def test_close(self):
         self.check()

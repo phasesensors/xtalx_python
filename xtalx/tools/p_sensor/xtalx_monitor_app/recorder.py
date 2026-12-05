@@ -116,17 +116,16 @@ CHECKING = 'Checking...'
 class ConnectionChecker:
     '''
     Checks whether a Recorder's server (or reflector) answers, in a thread
-    of its own so that nothing waits for it.  start() starts a check of the
-    recorder's current address unless one is running; result() gives the
-    last check's outcome; wait() waits for a running check to finish;
-    close() closes its connection.  Called from one thread (the GUI's).
+    of its own so that nothing waits for it.  start() starts a check
+    unless one is running; result() gives the last check's outcome; wait()
+    waits for a running check to finish; close() closes its connection.
+    Called from one thread (the GUI's).
 
     It keeps the connection a check last got an answer on, and asks again
-    on it, connecting afresh only if that fails or the address has
-    changed: a server logs every connection, so a new one every few
-    seconds would fill its log.  Only one check runs at a time, so the
-    connection is never used by two threads at once.  connect is
-    open_client(), or a stand-in for tests.
+    on it, connecting afresh only if that fails: a server logs every
+    connection, so a new one every few seconds would fill its log.  Only
+    one check runs at a time, so the connection is never used by two
+    threads at once.  connect is open_client(), or a stand-in for tests.
     '''
     def __init__(self, recorder, reflector, connect=open_client):
         self.recorder   = recorder
@@ -135,8 +134,6 @@ class ConnectionChecker:
         self.lock       = threading.Lock()
         self.thread     = None
         self.client     = None
-        self.client_at  = None
-        self.address    = None
         self.error      = None
         self.checked_at = None
 
@@ -146,8 +143,7 @@ class ConnectionChecker:
     def start(self):
         if self.running():
             return
-        address     = (self.recorder.host, self.recorder.port)
-        self.thread = threading.Thread(target=self._run, args=address,
+        self.thread = threading.Thread(target=self._run,
                                        name='ConnectionChecker')
         self.thread.start()
 
@@ -157,16 +153,15 @@ class ConnectionChecker:
                 self.client.close()
             except Exception:  # pylint: disable=broad-exception-caught
                 pass
-            self.client    = None
-            self.client_at = None
+            self.client = None
 
-    def _check(self, host, port):
+    def _check(self):
         '''
-        Returns None if the server at host:port answers, else what went
+        Returns None if the recorder's server answers, else what went
         wrong, keeping the connection it answered on.  Runs on the check's
         thread.
         '''
-        if self.client is not None and self.client_at == (host, port):
+        if self.client is not None:
             try:
                 ask(self.client, self.reflector)
                 return None
@@ -174,7 +169,7 @@ class ConnectionChecker:
                 pass
         self._close_client()
         try:
-            client = self.connect(host, port)
+            client = self.connect(self.recorder.host, self.recorder.port)
         except Exception as e:  # pylint: disable=broad-exception-caught
             return error_text(e)
         try:
@@ -185,14 +180,12 @@ class ConnectionChecker:
             except Exception:  # pylint: disable=broad-exception-caught
                 pass
             return error_text(e)
-        self.client    = client
-        self.client_at = (host, port)
+        self.client = client
         return None
 
-    def _run(self, host, port):
-        error = self._check(host, port)
+    def _run(self):
+        error = self._check()
         with self.lock:
-            self.address    = (host, port)
             self.error      = error
             self.checked_at = time.monotonic()
 
@@ -209,12 +202,12 @@ class ConnectionChecker:
 
     def result(self):
         '''
-        Returns None if the recorder's server answered the last check of
-        its current address, CHECKING if that address hasn't been checked
-        yet, or else a description of what went wrong.
+        Returns None if the recorder's server answered the last check,
+        CHECKING if there hasn't been one yet, or else a description of
+        what went wrong.
         '''
         with self.lock:
-            if self.address != (self.recorder.host, self.recorder.port):
+            if self.checked_at is None:
                 return CHECKING
             return self.error
 
@@ -260,12 +253,11 @@ class Recorder:
 
     Each sensor's PushQueue is made, and connects, when the sensor's first
     reading arrives.  Queues outlive being disabled, so that they finish
-    sending what they hold, and are closed only by set_address() and
-    close().  A closed queue's thread sends what is left and then ends;
-    closing() says how many are still at it.  PushQueue retries a failed
-    write every 30 s and never gives up, so a queue whose server is gone
-    never finishes; its thread is a daemon and doesn't keep the program
-    from exiting.
+    sending what they hold, and are closed only by close().  A closed
+    queue's thread sends what is left and then ends; closing() says how
+    many are still at it.  PushQueue retries a failed write every 30 s and
+    never gives up, so a queue whose server is gone never finishes; its
+    thread is a daemon and doesn't keep the program from exiting.
 
     make_queue makes a PushQueue from (host, port, push_cb=...); tests
     replace it.
@@ -287,18 +279,6 @@ class Recorder:
     def set_enabled(self, enabled):
         with self.lock:
             self.enabled = enabled
-
-    def set_address(self, host, port):
-        '''
-        Sends readings to host:port from now on.  The queues for the old
-        address are closed, and send what they hold there.
-        '''
-        with self.lock:
-            if (host, port) == (self.host, self.port):
-                return
-            self.host, self.port = host, port
-            old, self.series = self.series, {}
-        self._close(old.values())
 
     def record(self, name, point):
         '''
