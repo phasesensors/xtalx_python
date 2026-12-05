@@ -150,6 +150,26 @@ class TestMemoryBox(unittest.TestCase):
         self.assertEqual(box.slider.value(), 1)
         self.assertEqual(box.monitor.memory_limit, MEMORY_STEP)
 
+    def test_scale_rounded_up_to_whole_ticks(self):
+        # 13.5 GB (an 18 GB Mac's): the scale goes to 14 GB so that the
+        # ticks fall on whole GB, but the handle stops at 13.5 GB.
+        box = self.make_box(max_bytes=13 * GB + GB // 2, memory_limit=GB)
+        self.assertEqual(box.slider.maximum(), 56)
+        self.assertEqual(box.slider.tickInterval(), 4)
+        self.assertEqual(box.ends[1].text(), '13.5 GB')
+        box.slider.setValue(56)
+        self.assertEqual(box.slider.value(), 54)
+        self.assertEqual(box.monitor.memory_limit, 54 * MEMORY_STEP)
+        self.assertEqual(self.changes, [54 * MEMORY_STEP])
+
+    def test_scale_with_wider_ticks(self):
+        # 27 GB (a 36 GB Mac's), with ticks every 2 GB: the scale goes to
+        # 28 GB.
+        box = self.make_box(max_bytes=27 * GB)
+        self.assertEqual(box.slider.maximum(), 112)
+        self.assertEqual(box.slider.tickInterval(), 8)
+        self.assertEqual(box.slider.value(), 108)
+
     def test_limit_above_the_slider(self):
         box = self.make_box(max_bytes=6 * GB, memory_limit=10 * GB)
         self.assertEqual(box.slider.maximum(), 40)

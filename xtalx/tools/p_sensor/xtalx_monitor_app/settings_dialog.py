@@ -531,25 +531,27 @@ class MemoryBox(QGroupBox):
         left.addWidget(name)
         left.addWidget(self.value)
 
-        # The scale starts at 0 so that the ticks fall on whole GB, but the
-        # limit goes no lower than one step, which the low end's label
-        # gives.
-        steps       = self.max_bytes // MEMORY_STEP
+        # The scale runs from 0 to a whole number of tick gaps, so that the
+        # ticks fall on whole GB (macOS spreads them evenly from end to
+        # end), but the handle stops at one step and at max_bytes, the top
+        # step.  The end labels give those stops.
+        gap         = tick_gb(self.max_bytes) * GB // MEMORY_STEP
+        self.top    = -(-self.max_bytes // MEMORY_STEP)
         self.slider = MemorySlider()
-        self.slider.setRange(0, steps)
+        self.slider.setRange(0, -(-self.top // gap) * gap)
         self.slider.setSingleStep(1)
         self.slider.setPageStep(GB // MEMORY_STEP)
         self.slider.setTickPosition(QSlider.TickPosition.TicksBelow)
-        self.slider.setTickInterval(tick_gb(self.max_bytes) * GB //
-                                    MEMORY_STEP)
+        self.slider.setTickInterval(gap)
         self.slider.setMinimumWidth(260)
         limit = monitor.memory_limit
-        self.slider.setValue(steps if limit is None else
-                             max(1, round(limit / MEMORY_STEP)))
+        self.slider.setValue(self.top if limit is None else
+                             self._clamp(round(limit / MEMORY_STEP)))
         self.slider.valueChanged.connect(self._value_changed)
         self.slider.sliderReleased.connect(self._apply)
         self.ends = (SliderEndLabel(size_text(MEMORY_STEP), self.slider),
-                     SliderEndLabel(size_text(self.max_bytes), self.slider))
+                     SliderEndLabel(size_text(self.top * MEMORY_STEP),
+                                    self.slider))
         right = QHBoxLayout()
         right.addWidget(self.ends[0])
         right.addWidget(self.slider, 1)
@@ -582,9 +584,12 @@ class MemoryBox(QGroupBox):
             return self.proposed
         return self.monitor.memory_limit
 
+    def _clamp(self, value):
+        return min(max(value, 1), self.top)
+
     def _value_changed(self, value):
-        if value < 1:
-            self.slider.setValue(1)
+        if self._clamp(value) != value:
+            self.slider.setValue(self._clamp(value))
             return
         self.proposed = value * MEMORY_STEP
         if not self.slider.isSliderDown():
