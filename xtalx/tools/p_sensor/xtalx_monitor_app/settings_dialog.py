@@ -35,6 +35,12 @@ STALL_SECS = 90
 
 COLUMNS = ('Sensor', 'Waiting', 'Written', 'Last write')
 
+# Each destination's table shows TABLE_ROWS sensors without scrolling.
+# The destinations sit side by side, so that the dialog fits a 13-inch
+# laptop's screen.
+TABLE_ROWS   = 5
+DIALOG_WIDTH = 960
+
 # The connection status dot's colours, macOS's system green, red and grey,
 # its diameter and the gap between it and its text.
 CONNECTED_COLOR = QColor('#34c759')
@@ -342,6 +348,15 @@ class SliderEndLabel(QWidget):
         p.end()
 
 
+def rows_height(table, rows):
+    '''
+    Returns the height table needs to show its header and rows rows.
+    '''
+    return (table.horizontalHeader().sizeHint().height() +
+            rows * table.verticalHeader().defaultSectionSize() +
+            2 * table.frameWidth())
+
+
 def summary(enabled, statuses, now, since):
     '''
     Returns a line describing a destination: whether it's on, and whether
@@ -381,8 +396,10 @@ class DestinationBox(QGroupBox):
         self.checker  = checker
         self.since    = time.monotonic() if enabled else None
 
-        about = QLabel(dest.description)
-        about.setWordWrap(True)
+        self.about = QLabel(dest.description)
+        self.about.setWordWrap(True)
+        self.about.setAlignment(Qt.AlignmentFlag.AlignLeft |
+                                Qt.AlignmentFlag.AlignTop)
 
         # Whether the server answers.
         self.connection = secondary_label()
@@ -415,11 +432,16 @@ class DestinationBox(QGroupBox):
             QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(
             QAbstractItemView.SelectionMode.NoSelection)
-        self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        # Never so narrow that a heading is cut off.
+        self.table.setMinimumWidth(
+            len(COLUMNS) * max(header.sectionSizeHint(i)
+                               for i in range(len(COLUMNS))) +
+            2 * self.table.frameWidth())
 
         layout = QVBoxLayout(self)
-        layout.addWidget(about)
+        layout.addWidget(self.about)
         layout.addLayout(conn)
         layout.addLayout(top)
         layout.addWidget(self.table)
@@ -618,13 +640,16 @@ class SettingsDialog(QDialog):
             self.memory = MemoryBox(*memory)
             self.memory.changed.connect(self.memory_changed)
             layout.addWidget(self.memory)
+        row = QHBoxLayout()
         for dest, enabled, rec, checker in boxes:
             box = DestinationBox(dest, enabled, rec, checker)
             box.changed.connect(
                 lambda enabled, dest=dest: self.changed.emit(dest, enabled))
-            layout.addWidget(box)
+            box.table.setMinimumHeight(rows_height(box.table, TABLE_ROWS))
+            row.addWidget(box, 1)
             self.boxes.append(box)
-        self.resize(560, 760 if memory is not None else 600)
+        layout.addLayout(row, 1)
+        self.resize(DIALOG_WIDTH, self.sizeHint().height())
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -636,10 +661,39 @@ class SettingsDialog(QDialog):
         if self.memory is not None:
             self.memory.refresh()
 
+    def _align_boxes(self):
+        '''
+        Gives the destinations' descriptions the same height, that of the
+        one that wraps onto the most lines, so that the rest of the side by
+        side boxes line up.  Then keeps the dialog tall enough for it all
+        at its width: narrower, the text wraps onto more lines, and Qt's
+        own minimum would lag a resize behind.  A QLabel's heightForWidth()
+        is at least its minimum height, so that's cleared first.
+        '''
+        for box in self.boxes:
+            box.about.setMinimumHeight(0)
+        height = max(box.about.heightForWidth(box.about.width())
+                     for box in self.boxes)
+        for box in self.boxes:
+            box.about.setMinimumHeight(height)
+        layout = self.layout()
+        layout.activate()
+        self.setMinimumHeight(
+            layout.totalMinimumHeightForWidth(self.width()))
+
     def showEvent(self, event):
         self.refresh()
         self.timer.start(REFRESH_MS)
         super().showEvent(event)
+        self._align_boxes()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.boxes:
+            # Again once the boxes have been laid out at the new width: the
+            # descriptions may still have their old widths now.
+            self._align_boxes()
+            QTimer.singleShot(0, self, self._align_boxes)
 
     def hideEvent(self, event):
         self.timer.stop()

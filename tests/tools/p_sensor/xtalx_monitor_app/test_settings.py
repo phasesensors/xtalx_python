@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from PySide6.QtCore import QEvent, QSettings, Qt
+from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
 from PySide6.QtGui import QAction, QFontMetricsF, QKeySequence
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -17,7 +17,8 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.recorder import (
 from xtalx.tools.p_sensor.xtalx_monitor_app.settings import LOCAL, REFLECTOR
 from xtalx.tools.p_sensor.xtalx_monitor_app.settings_dialog import (
     CHECK_PERIOD_SECS, CHECKING_COLOR, CONNECTED_COLOR, ERROR_COLOR,
-    STALL_SECS, DestinationBox, connection_status, ink_center, summary)
+    STALL_SECS, TABLE_ROWS, DestinationBox, connection_status, ink_center,
+    rows_height, summary)
 
 from .qt_app import get_app
 
@@ -270,6 +271,46 @@ class TestMainWindowRecording(unittest.TestCase):
         self.assertEqual(w.recording_status(), ('Recording: local', False))
         w._show_settings()
         self.assertIs(w.settings_dialog, dialog)
+
+    def test_layout(self):
+        # Each table shows TABLE_ROWS sensors, the boxes side by side line
+        # up, and the dialog fits a MacBook's 753-point-high screen, less
+        # the menu bar, Dock and title bar.
+        w = self.make_window()
+        w._show_settings()
+        dialog = w.settings_dialog
+        self.addCleanup(dialog.close)
+        QApplication.processEvents()
+        self.assertLessEqual(dialog.height(), 650)
+        for box in dialog.boxes:
+            self.assertGreaterEqual(box.table.height(),
+                                    rows_height(box.table, TABLE_ROWS))
+        tops = {box.table.mapTo(dialog, QPoint(0, 0)).y()
+                for box in dialog.boxes}
+        self.assertEqual(len(tops), 1)
+
+    def test_narrow_window_keeps_tables(self):
+        # Narrower, the descriptions wrap onto more lines, and the dialog
+        # may get no shorter than the bottoms of its tables; wider again,
+        # it may.
+        w = self.make_window()
+        w._show_settings()
+        dialog = w.settings_dialog
+        self.addCleanup(dialog.close)
+        QApplication.processEvents()
+        wide = dialog.minimumHeight()
+        for width in (700, 300, 960):
+            dialog.resize(width, 100)
+            for _ in range(3):
+                QApplication.processEvents()
+            with self.subTest(width=width):
+                for box in dialog.boxes:
+                    bottom = box.table.mapTo(
+                        dialog, QPoint(0, box.table.height())).y()
+                    self.assertLessEqual(bottom, dialog.height())
+                if width < 960:
+                    self.assertGreater(dialog.minimumHeight(), wide)
+        self.assertEqual(dialog.minimumHeight(), wide)
 
     def test_reachable_recorders(self):
         w = self.make_window()
