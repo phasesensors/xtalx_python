@@ -39,6 +39,16 @@ def tier_capacities(capacity):
     return [capacity // 2] + [capacity // (2 * NTIERS)] * NTIERS
 
 
+def reach(capacity):
+    '''
+    Returns (full, total): how many readings a history limited to capacity
+    points holds at full resolution, and how many it stands for in all,
+    with every tier full.  Each point in tier k stands for 2**k readings.
+    '''
+    caps = tier_capacities(capacity)
+    return caps[0], sum(cap << k for k, cap in enumerate(caps))
+
+
 def spill_size(count, cap):
     '''
     Returns how many of its oldest points a tier holding count points, of

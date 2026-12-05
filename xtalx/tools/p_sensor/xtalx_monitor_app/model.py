@@ -837,11 +837,40 @@ class Monitor:
         '''
         if self.history_limit is not None:
             return self.history_limit
-        if self.memory_limit is None:
+        return self.share(self.memory_limit)
+
+    def share(self, memory_limit, nsensors=None):
+        '''
+        Returns each sensor's share, in points, of memory_limit bytes
+        among nsensors sensors (by default, every sensor known), or None
+        if memory_limit is None.
+        '''
+        if memory_limit is None:
             return None
-        share = (self.memory_limit // BYTES_PER_POINT //
-                 max(1, len(self.entries)))
+        if nsensors is None:
+            nsensors = len(self.entries)
+        share = memory_limit // BYTES_PER_POINT // max(1, nsensors)
         return max(tiers.MIN_CAPACITY, share)
+
+    def reading_rate(self):
+        '''
+        Returns the sensors' typical reading rate, in readings a second:
+        the median of each one's rate over its full-resolution readings,
+        or HISTORY_RATE_HZ (an XHTISS's) if none has enough to tell.
+        '''
+        rates = []
+        for e in self.entries:
+            h = e.history
+            n = h.counts[0]
+            if n < 2:
+                continue
+            t    = h.column('t')
+            span = t[-1] - t[-n]
+            if span > 0:
+                rates.append((n - 1) / span)
+        if not rates:
+            return HISTORY_RATE_HZ
+        return float(np.median(rates))
 
     def set_memory_limit(self, memory_limit):
         '''

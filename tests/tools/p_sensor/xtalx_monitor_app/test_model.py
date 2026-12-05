@@ -545,6 +545,25 @@ class TestMemoryLimit(unittest.TestCase):
         m.add_sensor()
         self.assertEqual(m.points_per_sensor(), tiers.MIN_CAPACITY)
 
+    def test_share(self):
+        m = self.make_monitor()
+        m.add_sensor()
+        m.add_sensor()
+        self.assertIsNone(m.share(None))
+        self.assertEqual(m.share(4000 * model.BYTES_PER_POINT), 2000)
+        self.assertEqual(m.share(4000 * model.BYTES_PER_POINT, 4), 1000)
+        self.assertEqual(m.share(1), tiers.MIN_CAPACITY)
+
+    def test_reading_rate(self):
+        # Fake history comes at HISTORY_RATE_HZ; with none, that's assumed.
+        m = Monitor(period=PERIOD, seed=1)
+        self.addCleanup(m.shutdown)
+        self.assertEqual(m.reading_rate(), model.HISTORY_RATE_HZ)
+        m = self.make_monitor()
+        m.add_sensor()
+        self.assertAlmostEqual(m.reading_rate(), model.HISTORY_RATE_HZ,
+                               places=2)
+
     def test_history_limit_overrides(self):
         m = self.make_monitor(memory_limit=3000 * model.BYTES_PER_POINT,
                               history_limit=256)

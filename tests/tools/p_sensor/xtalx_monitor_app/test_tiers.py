@@ -6,7 +6,7 @@ import numpy as np
 
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import History, Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.tiers import (
-    MIN_CAPACITY, spill_size, thin, tier_capacities)
+    MIN_CAPACITY, reach, spill_size, thin, tier_capacities)
 
 
 NAN = float('nan')
@@ -134,6 +134,11 @@ class TestTierCapacities(unittest.TestCase):
         with self.assertRaises(ValueError):
             tier_capacities(MIN_CAPACITY - 1)
 
+    def test_reach(self):
+        # Half the points at full resolution; each older tier's 1/16
+        # standing for 2, 4, ... 256 readings a point.
+        self.assertEqual(reach(1024), (512, 512 + 64 * 510))
+
     def test_spill_size(self):
         # Nothing while it fits; then the excess but at least a chunk
         # (1/16 of the tier), in whole groups of 4, and at most everything.
@@ -183,13 +188,11 @@ class TestTieredHistory(unittest.TestCase):
         self.assertLessEqual(len(h), 256)
         self.assertLessEqual(h.data.shape[1], 256 + History.SLACK)
         # The oldest readings have gone, and the tiers reach back most of
-        # the way they could if each were full: tier 0's 128 readings and
-        # 16 points in each of the others, standing for 2, 4, ... 256
-        # readings each.
-        ideal = 128 + 16 * sum(2 ** k for k in range(1, 9))
-        reach = 19999 - h.column('t')[0]
-        self.assertGreater(reach, 0.9 * ideal)
-        self.assertLessEqual(reach, ideal)
+        # the way they could if each were full.
+        ideal = reach(256)[1]
+        back  = 19999 - h.column('t')[0]
+        self.assertGreater(back, 0.9 * ideal)
+        self.assertLessEqual(back, ideal)
 
     def test_generation_counts_spills(self):
         h = History(limit=256)
