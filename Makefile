@@ -19,6 +19,7 @@ MODULES := \
 	xtalx/tools/influxdb/*.py \
 	xtalx/tools/iter/*.py \
 	xtalx/tools/math/*.py \
+	xtalx/tools/memory/*.py \
 	xtalx/tools/modbus/*.py \
 	xtalx/tools/modbus_adapter/*.py \
 	xtalx/tools/p_sensor/*.py \
