@@ -79,6 +79,13 @@ HISTORY_RATE_HZ = 4
 P_WANDER        = ((86400, 0.10, 0.3), (7200, 0.03, 2.0), (1500, 0.01, 4.1))
 T_WANDER        = ((86400, 1.00, 1.2), (5400, 0.30, 5.0), (1200, 0.05, 0.7))
 
+# The memory a point in a sensor's history takes, all told: its columns
+# here, and its vertices, level-of-detail pyramid and GL buffer in each of
+# the four plots.  Measured on an M1 Max at 120-250 bytes held steady, and
+# 400-530 bytes per reading while appending; 400 until the laptop's figures
+# settle it.
+BYTES_PER_POINT = 400
+
 # State of the "show all" checkbox, from the sensors' show/hide checkboxes.
 SHOW_NONE = 0
 SHOW_SOME = 1
@@ -380,7 +387,7 @@ class SensorEntry:
         self.error     = None
         self.lock      = threading.Lock()
         self.pending   = []
-        self.history   = History(limit=monitor.history_limit)
+        self.history   = History()
         self.color     = None
         self.last_ns   = 0
 
@@ -447,8 +454,9 @@ class Monitor:
     can't be disconnected or removed.  Fake sensors are named FAKE-1,
     FAKE-2, ... in the order they are added, and names are never reused.
     Each starts with history_secs of fake history (see fake_history()).
-    Every sensor's history keeps at most about history_limit points, or
-    all of them if None (see History).
+    Every sensor's history keeps at most about history_limit points if
+    given, else an equal share of memory_limit bytes (see
+    points_per_sensor()), else all of them (see History).
     Every reading of a real sensor goes to each of recorders (see the
     recorder module), and of a fake one too if record_fakes.
     The controller is polled from its sensor's thread, just before that
@@ -481,11 +489,13 @@ class Monitor:
                  make_prober=xtalx.p_sensor.XHTISSProber,
                  make_xhtiss=xtalx.p_sensor.XHTISS, claim=claim_interfaces,
                  dispose=usb.util.dispose_resources, recorders=(),
-                 record_fakes=False, history_limit=None):
+                 record_fakes=False, history_limit=None,
+                 memory_limit=None):
         self.period            = period
         self.rng               = random.Random(seed)
         self.history_secs      = history_secs
         self.history_limit     = history_limit
+        self.memory_limit      = memory_limit
         self.recorders         = list(recorders)
         self.record_fakes      = record_fakes
         self.polys             = make_fake_polynomials(full_scale_psi)
@@ -561,8 +571,8 @@ class Monitor:
             entry.history = fake_history(
                 sensor, self.now_t(), self.history_secs,
                 np.random.default_rng(rng.getrandbits(64)))
-            entry.history.set_limit(self.history_limit)
         self.entries.append(entry)
+        self._apply_limits()
         if self.controller is None:
             self.controller       = PressureController(self.vessel, sensor)
             self.controller_entry = entry
@@ -709,6 +719,7 @@ class Monitor:
         if is_new:
             entry = SensorEntry(self, sensor.serial_num, sensor, kind)
             self.entries.append(entry)
+            self._apply_limits()
         else:
             entry.sensor = sensor
         entry.error = None
@@ -814,6 +825,40 @@ class Monitor:
         '''
         self.disconnect(entry)
         self.entries.remove(entry)
+        self._apply_limits()
+
+    # Limiting the sensors' histories.
+    def points_per_sensor(self):
+        '''
+        Returns the most points each sensor's history may hold: history_limit
+        if given, else an equal share of memory_limit among every sensor
+        known, connected or not (but at least tiers.MIN_CAPACITY), else
+        None, for no limit.
+        '''
+        if self.history_limit is not None:
+            return self.history_limit
+        if self.memory_limit is None:
+            return None
+        share = (self.memory_limit // BYTES_PER_POINT //
+                 max(1, len(self.entries)))
+        return max(tiers.MIN_CAPACITY, share)
+
+    def set_memory_limit(self, memory_limit):
+        '''
+        Shares memory_limit bytes, or None for no limit, among the sensors'
+        histories, thinning them to fit if needed.
+        '''
+        self.memory_limit = memory_limit
+        self._apply_limits()
+
+    def _apply_limits(self):
+        '''
+        Fits every sensor's history to its share, after the limit or the
+        number of sensors changes.  Shares shrink as sensors are added.
+        '''
+        limit = self.points_per_sensor()
+        for e in self.entries:
+            e.history.set_limit(limit)
 
     def minus_action(self, entry):
         '''

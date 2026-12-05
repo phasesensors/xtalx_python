@@ -8,7 +8,7 @@ from unittest import mock
 
 from xtalx.p_sensor import FakeSensor
 from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
-from xtalx.tools.p_sensor.xtalx_monitor_app import model
+from xtalx.tools.p_sensor.xtalx_monitor_app import model, tiers
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
     SHOW_ALL, SHOW_NONE, SHOW_SOME, History, Monitor, Sample, SensorEntry,
     show_all_state, show_all_target)
@@ -482,6 +482,75 @@ class TestMonitor(unittest.TestCase):
         for e in es:
             self.assertFalse(e.connected)
         m.shutdown()
+
+
+class TestMemoryLimit(unittest.TestCase):
+    def make_monitor(self, **kwargs):
+        m = Monitor(period=PERIOD, seed=1, history_secs=1000, **kwargs)
+        self.addCleanup(m.shutdown)
+        return m
+
+    def limits(self, m):
+        return [e.history.limit for e in m.entries]
+
+    def test_none_by_default(self):
+        m = self.make_monitor()
+        m.add_sensor()
+        self.assertIsNone(m.points_per_sensor())
+        self.assertEqual(self.limits(m), [None])
+
+    def test_shared_among_sensors(self):
+        # 1000 s of fake history at 4 Hz is 4000 readings each.  Adding
+        # sensors shrinks every share, thinning the histories; removing one
+        # grows them again.
+        m = self.make_monitor(memory_limit=3000 * model.BYTES_PER_POINT)
+        a = m.add_sensor()
+        self.assertEqual(self.limits(m), [3000])
+        self.assertLessEqual(len(a.history), 3000)
+        m.add_sensor()
+        c = m.add_sensor()
+        self.assertEqual(self.limits(m), [1000] * 3)
+        for e in m.entries:
+            self.assertLessEqual(len(e.history), 1000)
+        m.remove(c)
+        self.assertEqual(self.limits(m), [1500] * 2)
+
+    def test_disconnected_sensors_keep_their_share(self):
+        m = self.make_monitor(memory_limit=3000 * model.BYTES_PER_POINT)
+        m.add_sensor()
+        b = m.add_sensor()
+        m.disconnect(b)
+        self.assertEqual(self.limits(m), [1500] * 2)
+
+    def test_real_sensors_share_it_too(self):
+        m = self.make_monitor(memory_limit=3000 * model.BYTES_PER_POINT)
+        m.add_sensor()
+        sensor = mock.Mock(serial_num='XTI-1')
+        entry, is_new = m._entry_for(sensor, model.KIND_XTI)
+        self.assertTrue(is_new)
+        self.assertEqual(self.limits(m), [1500] * 2)
+        self.assertEqual(entry.history.limit, 1500)
+
+    def test_set_memory_limit(self):
+        m = self.make_monitor()
+        a = m.add_sensor()
+        m.set_memory_limit(500 * model.BYTES_PER_POINT)
+        self.assertEqual(self.limits(m), [500])
+        self.assertLessEqual(len(a.history), 500)
+        m.set_memory_limit(None)
+        self.assertEqual(self.limits(m), [None])
+
+    def test_minimum_share(self):
+        m = self.make_monitor(memory_limit=1)
+        m.add_sensor()
+        self.assertEqual(m.points_per_sensor(), tiers.MIN_CAPACITY)
+
+    def test_history_limit_overrides(self):
+        m = self.make_monitor(memory_limit=3000 * model.BYTES_PER_POINT,
+                              history_limit=256)
+        m.add_sensor()
+        m.add_sensor()
+        self.assertEqual(self.limits(m), [256] * 2)
 
 
 class TestSample(unittest.TestCase):
