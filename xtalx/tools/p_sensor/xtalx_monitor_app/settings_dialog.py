@@ -46,6 +46,7 @@ DOT_SPACING     = 5
 # The memory limit's slider: steps of MEMORY_STEP bytes, up to three
 # quarters of physical memory (or NO_SIZE_MAX if that's unknown), with
 # evenly spaced ticks at whole GB, at most MAX_TICKS of them.
+MB          = 2**20
 MEMORY_STEP = GB // 4
 NO_SIZE_MAX = 32 * GB
 MAX_TICKS   = 16
@@ -89,7 +90,13 @@ def tick_gb(max_bytes):
     return gap
 
 
-def gb_text(nbytes):
+def size_text(nbytes):
+    '''
+    Returns a memory size: in MB below 1 GB, e.g. "256 M", else in GB, e.g.
+    "2.25 GB".
+    '''
+    if nbytes < GB:
+        return '%u M' % round(nbytes / MB)
     return '%g GB' % round(nbytes / GB, 2)
 
 
@@ -384,13 +391,14 @@ class DestinationBox(QGroupBox):
 
 class MemoryBox(QGroupBox):
     '''
-    The memory limit for the sensors' readings, set with a slider from 0
-    to max_bytes in MEMORY_STEP steps, as in macOS's own settings: its name
-    and value on the left, the slider and its ends on the right, and what
-    the limit buys below.  A new limit is given to monitor when the slider
-    is let go (or moved by keyboard), since lowering it thins readings for
-    good; changed is then emitted with it, in bytes.  With --history-limit
-    the limit doesn't apply, and the slider is disabled.
+    The memory limit for the sensors' readings, set with a slider from
+    MEMORY_STEP to max_bytes in MEMORY_STEP steps, as in macOS's own
+    settings: its name and value on the left, the slider and its ends on
+    the right, and what the limit buys below.  A new limit is given to
+    monitor when the slider is let go (or moved by keyboard), since
+    lowering it thins readings for good; changed is then emitted with it,
+    in bytes.  With --history-limit the limit doesn't apply, and the
+    slider is disabled.
     '''
     changed = Signal(object)
 
@@ -415,7 +423,8 @@ class MemoryBox(QGroupBox):
         left.addWidget(self.value)
 
         # The scale starts at 0 so that the ticks fall on whole GB, but the
-        # limit goes no lower than one step.
+        # limit goes no lower than one step, which the low end's label
+        # gives.
         steps       = self.max_bytes // MEMORY_STEP
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, steps)
@@ -430,10 +439,12 @@ class MemoryBox(QGroupBox):
                              max(1, round(limit / MEMORY_STEP)))
         self.slider.valueChanged.connect(self._value_changed)
         self.slider.sliderReleased.connect(self._apply)
+        self.ends = (secondary_label(size_text(MEMORY_STEP)),
+                     secondary_label(size_text(self.max_bytes)))
         right = QHBoxLayout()
-        right.addWidget(secondary_label('0 GB'))
+        right.addWidget(self.ends[0])
         right.addWidget(self.slider, 1)
-        right.addWidget(secondary_label(gb_text(self.max_bytes)))
+        right.addWidget(self.ends[1])
 
         row = QHBoxLayout()
         row.addLayout(left)
@@ -490,7 +501,7 @@ class MemoryBox(QGroupBox):
                 self.value.setText('No limit')
                 self.reach.setText('')
                 return
-            self.value.setText(gb_text(limit))
+            self.value.setText(size_text(limit))
             points = m.share(limit)
         self.reach.setText(reach_text(points, len(m.entries),
                                       m.reading_rate()))

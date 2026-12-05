@@ -12,8 +12,8 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
     BYTES_PER_POINT, Monitor)
 from xtalx.tools.p_sensor.xtalx_monitor_app.settings import GB
 from xtalx.tools.p_sensor.xtalx_monitor_app.settings_dialog import (
-    MEMORY_STEP, NO_SIZE_MAX, MemoryBox, duration_text, gb_text,
-    reach_text, slider_max, tick_gb)
+    MEMORY_STEP, NO_SIZE_MAX, MemoryBox, duration_text, reach_text,
+    size_text, slider_max, tick_gb)
 
 from .qt_app import get_app
 from .test_settings import temp_settings
@@ -34,11 +34,16 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(tick_gb(24 * GB), 2)
         self.assertEqual(tick_gb(48 * GB), 4)
 
-    def test_gb_text(self):
-        self.assertEqual(gb_text(2 * GB), '2 GB')
-        self.assertEqual(gb_text(GB // 4), '0.25 GB')
-        self.assertEqual(gb_text(GB * 9 // 4), '2.25 GB')
-        self.assertEqual(gb_text(int(1.3 * GB)), '1.3 GB')
+    def test_size_text(self):
+        # Below 1 GB, in MB.
+        self.assertEqual(size_text(GB // 4), '256 M')
+        self.assertEqual(size_text(GB // 2), '512 M')
+        self.assertEqual(size_text(GB * 3 // 4), '768 M')
+        self.assertEqual(size_text(int(0.3 * GB)), '307 M')
+        self.assertEqual(size_text(GB), '1 GB')
+        self.assertEqual(size_text(2 * GB), '2 GB')
+        self.assertEqual(size_text(GB * 9 // 4), '2.25 GB')
+        self.assertEqual(size_text(int(1.3 * GB)), '1.3 GB')
 
     def test_duration_text(self):
         for secs, text in ((1, '1 second'), (45, '45 seconds'),
@@ -101,6 +106,11 @@ class TestMemoryBox(unittest.TestCase):
         self.assertEqual(box.value.text(), '2 GB')
         self.assertIn('With 2 sensors', box.reach.text())
 
+    def test_slider_ends(self):
+        # The low end is the lowest limit that can be chosen, not 0.
+        box = self.make_box(memory_limit=2 * GB)
+        self.assertEqual([end.text() for end in box.ends], ['256 M', '6 GB'])
+
     def test_odd_limit_shown_as_is(self):
         # A limit from --memory-limit between steps isn't changed until the
         # slider moves.
@@ -120,7 +130,7 @@ class TestMemoryBox(unittest.TestCase):
         box = self.make_box(memory_limit=2 * GB)
         box.slider.setSliderDown(True)
         box.slider.setValue(2)
-        self.assertEqual(box.value.text(), '0.5 GB')
+        self.assertEqual(box.value.text(), '512 M')
         self.assertEqual(box.monitor.memory_limit, 2 * GB)
         self.assertEqual(self.changes, [])
         box.slider.setSliderDown(False)
