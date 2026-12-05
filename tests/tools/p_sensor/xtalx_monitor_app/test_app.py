@@ -27,7 +27,18 @@ class TestParseArgs(unittest.TestCase):
         self.assertIsNone(args.seed)
         self.assertEqual(args.history, 0)
         self.assertEqual(args.msaa, MSAA)
+        self.assertIsNone(args.history_limit)
         self.assertEqual(qt_args, [])
+
+    def test_history_limit(self):
+        args, _ = parse_args(['--history-limit', '512'])
+        self.assertEqual(args.history_limit, 512)
+        stderr = io.StringIO()
+        with (contextlib.redirect_stderr(stderr),
+              self.assertRaises(SystemExit)):
+            parse_args(['--history-limit', '63'])
+        self.assertIn('--history-limit must be at least 64',
+                      stderr.getvalue())
 
     def test_msaa(self):
         self.assertEqual(parse_args(['--msaa', '0'])[0].msaa, 0)

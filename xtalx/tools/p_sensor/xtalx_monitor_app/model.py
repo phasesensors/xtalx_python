@@ -380,7 +380,7 @@ class SensorEntry:
         self.error     = None
         self.lock      = threading.Lock()
         self.pending   = []
-        self.history   = History()
+        self.history   = History(limit=monitor.history_limit)
         self.color     = None
         self.last_ns   = 0
 
@@ -447,6 +447,8 @@ class Monitor:
     can't be disconnected or removed.  Fake sensors are named FAKE-1,
     FAKE-2, ... in the order they are added, and names are never reused.
     Each starts with history_secs of fake history (see fake_history()).
+    Every sensor's history keeps at most about history_limit points, or
+    all of them if None (see History).
     Every reading of a real sensor goes to each of recorders (see the
     recorder module), and of a fake one too if record_fakes.
     The controller is polled from its sensor's thread, just before that
@@ -479,10 +481,11 @@ class Monitor:
                  make_prober=xtalx.p_sensor.XHTISSProber,
                  make_xhtiss=xtalx.p_sensor.XHTISS, claim=claim_interfaces,
                  dispose=usb.util.dispose_resources, recorders=(),
-                 record_fakes=False):
+                 record_fakes=False, history_limit=None):
         self.period            = period
         self.rng               = random.Random(seed)
         self.history_secs      = history_secs
+        self.history_limit     = history_limit
         self.recorders         = list(recorders)
         self.record_fakes      = record_fakes
         self.polys             = make_fake_polynomials(full_scale_psi)
@@ -558,6 +561,7 @@ class Monitor:
             entry.history = fake_history(
                 sensor, self.now_t(), self.history_secs,
                 np.random.default_rng(rng.getrandbits(64)))
+            entry.history.set_limit(self.history_limit)
         self.entries.append(entry)
         if self.controller is None:
             self.controller       = PressureController(self.vessel, sensor)

@@ -249,6 +249,16 @@ class TestFakeHistory(unittest.TestCase):
     def test_none_by_default(self):
         self.assertEqual(self.make_monitor().add_sensor().history, [])
 
+    def test_history_limit(self):
+        # Fake history is thinned to the limit too.
+        for secs in (0, 1000):
+            with self.subTest(secs=secs):
+                m = self.make_monitor(history_secs=secs, history_limit=256)
+                e = m.add_sensor()
+                self.assertEqual(e.history.limit, 256)
+                self.assertLessEqual(len(e.history), 256)
+        self.assertIsNone(self.make_monitor().add_sensor().history.limit)
+
     def test_is_a_history(self):
         e = self.make_monitor(history_secs=10).add_sensor()
         self.assertIsInstance(e.history, History)

@@ -25,7 +25,7 @@ import glotlib2.pyside6
 
 from xtalx.macos import activity, bundle
 
-from . import model, settings
+from . import model, settings, tiers
 from .controller_panel import ControllerPanel
 from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
@@ -79,7 +79,7 @@ class MainWindow(QMainWindow):
     '''
     def __init__(self, nsensors=1, seed=None, scan_usb=True,
                  fake_support=False, history_secs=0, msaa=MSAA,
-                 qsettings=None):
+                 qsettings=None, history_limit=None):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
@@ -137,7 +137,8 @@ class MainWindow(QMainWindow):
 
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
-                                     record_fakes=fake_support)
+                                     record_fakes=fake_support,
+                                     history_limit=history_limit)
         follow_secs  = self._load_follow_secs()
         self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns,
                                  follow_secs=follow_secs)
@@ -553,6 +554,11 @@ def parse_args(argv=None):
                              'readings at %g Hz, to test the plots with a '
                              'long recording; needs --enable-fake-support.'
                              % model.HISTORY_RATE_HZ)
+    parser.add_argument('--history-limit', type=int, metavar='POINTS',
+                        help="Keep at most about POINTS points of each "
+                             "sensor's readings, thinning older ones and "
+                             "dropping the oldest (at least %d), to test "
+                             "the history's tiers." % tiers.MIN_CAPACITY)
     parser.add_argument('--msaa', type=int, default=MSAA, metavar='N',
                         help='Antialiasing samples per pixel (default %d); '
                              '0 turns it off, which draws long, noisy '
@@ -568,6 +574,10 @@ def parse_args(argv=None):
                 parser.error('--%s needs --enable-fake-support' % name)
     if args.msaa < 0:
         parser.error('--msaa must be 0 or more')
+    if (args.history_limit is not None and
+            args.history_limit < tiers.MIN_CAPACITY):
+        parser.error('--history-limit must be at least %d'
+                     % tiers.MIN_CAPACITY)
     if args.sensors is None:
         args.sensors = 1
     if args.history is None:
@@ -598,7 +608,8 @@ def main(argv=None):
                      scan_usb=not args.no_usb,
                      fake_support=args.enable_fake_support,
                      history_secs=args.history, msaa=args.msaa,
-                     qsettings=QSettings())
+                     qsettings=QSettings(),
+                     history_limit=args.history_limit)
     try:
         w.show()
         rc = app.exec()
