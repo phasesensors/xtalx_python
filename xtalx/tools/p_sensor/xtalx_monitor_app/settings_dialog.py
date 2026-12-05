@@ -1,10 +1,10 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
 '''
-The Settings dialog: for each recording destination, whether its server
-answers, a button that turns recording on or off, the server's host and
-port, and how each sensor's readings are getting on; and the memory limit
-for the sensors' readings.
+The Settings dialog: the memory limit for the sensors' readings; and for
+each recording destination, whether its server answers, a button that
+turns recording on or off, the server's host and port, and how each
+sensor's readings are getting on.
 '''
 import math
 import time
@@ -640,19 +640,19 @@ class SettingsDialog(QDialog):
     def __init__(self, boxes, memory=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Settings')
-        self.boxes = []
-        layout     = QVBoxLayout(self)
+        self.boxes  = []
+        self.memory = None
+        layout      = QVBoxLayout(self)
+        if memory is not None:
+            self.memory = MemoryBox(*memory)
+            self.memory.changed.connect(self.memory_changed)
+            layout.addWidget(self.memory)
         for dest, ds, rec, checker in boxes:
             box = DestinationBox(dest, ds, rec, checker)
             box.changed.connect(
                 lambda ds, dest=dest: self.changed.emit(dest, ds))
             layout.addWidget(box)
             self.boxes.append(box)
-        self.memory = None
-        if memory is not None:
-            self.memory = MemoryBox(*memory)
-            self.memory.changed.connect(self.memory_changed)
-            layout.addWidget(self.memory)
         self.resize(560, 760 if memory is not None else 600)
 
         self.timer = QTimer(self)
