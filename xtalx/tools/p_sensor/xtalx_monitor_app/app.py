@@ -39,6 +39,11 @@ from .settings_dialog import SettingsDialog, stalled
 APP_NAME          = 'XtalX Monitor'
 ORG_NAME          = 'Phase Sensors'
 ORG_DOMAIN        = 'phasesensors.com'
+# The launcher's bundle identifier (see make_app), which also names the
+# settings: on macOS, ~/Library/Preferences/<BUNDLE_ID>.plist, as is the
+# convention.  QSettings() would name them after APP_NAME, space and all.
+SETTINGS_NAME     = 'xtalx-monitor'
+BUNDLE_ID         = 'com.phasesensors.' + SETTINGS_NAME
 UPDATE_PERIOD_MS  = 50
 STATUS_PERIOD_MS  = 1000
 SAVE_POLL_MS      = 200
@@ -536,6 +541,13 @@ def wait_for_recorders(recorders, poll_ms=SAVE_POLL_MS, offscreen=False):
     return not left()
 
 
+def open_settings():
+    '''
+    Returns the QSettings the monitor saves its settings in.
+    '''
+    return QSettings(ORG_DOMAIN, SETTINGS_NAME)
+
+
 def default_memory_limit():
     '''
     Returns the default memory for the sensors' readings, in bytes: a
@@ -646,7 +658,7 @@ def main(argv=None):
                      scan_usb=not args.no_usb,
                      fake_support=args.enable_fake_support,
                      history_secs=args.history, msaa=args.msaa,
-                     qsettings=QSettings(),
+                     qsettings=open_settings(),
                      history_limit=args.history_limit,
                      memory_limit=memory_limit_bytes(args.memory_limit))
     try:

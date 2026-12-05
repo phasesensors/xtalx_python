@@ -2,6 +2,8 @@
 # All rights reserved.
 import contextlib
 import io
+import os
+import sys
 import unittest
 from unittest import mock
 
@@ -9,15 +11,29 @@ from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtWidgets import QApplication
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
+from xtalx.tools.p_sensor.xtalx_monitor_app import make_app
 from xtalx.tools.p_sensor.xtalx_monitor_app import settings
 from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
-    APP_NAME, GB, MainWindow, default_memory_limit, default_memory_text,
-    memory_limit_bytes, parse_args, wait_for_recorders)
+    APP_NAME, BUNDLE_ID, GB, MainWindow, default_memory_limit,
+    default_memory_text, memory_limit_bytes, open_settings, parse_args,
+    wait_for_recorders)
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import HISTORY_RATE_HZ
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import MSAA
 
 from .qt_app import get_app
 from .test_settings import temp_settings
+
+
+class TestOpenSettings(unittest.TestCase):
+    def test_launcher_bundle_id(self):
+        self.assertEqual(BUNDLE_ID, 'com.phasesensors.xtalx-monitor')
+        self.assertEqual(make_app.APP.bundle_id, BUNDLE_ID)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS only')
+    def test_named_after_bundle_id(self):
+        # Not after the application name, which has a space.
+        self.assertEqual(os.path.basename(open_settings().fileName()),
+                         BUNDLE_ID + '.plist')
 
 
 class TestParseArgs(unittest.TestCase):

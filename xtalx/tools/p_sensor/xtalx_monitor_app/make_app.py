@@ -11,11 +11,11 @@ writes it into DIR, by default the current directory.
 '''
 from xtalx.make_apps import AppSpec, build
 
-from .app import APP_NAME
+from .app import APP_NAME, BUNDLE_ID
 from .make_icon import ICON_PNG
 
 
-APP = AppSpec(name=APP_NAME, bundle_id='com.phasesensors.xtalx-monitor',
+APP = AppSpec(name=APP_NAME, bundle_id=BUNDLE_ID,
               exec_name='xtalx-monitor',
               module='xtalx.tools.p_sensor.xtalx_monitor_app',
               icon_png=ICON_PNG)
