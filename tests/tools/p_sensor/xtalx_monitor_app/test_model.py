@@ -10,7 +10,7 @@ from xtalx.p_sensor import FakeSensor
 from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
 from xtalx.tools.p_sensor.xtalx_monitor_app import model
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
-    SHOW_ALL, SHOW_NONE, SHOW_SOME, Monitor, Sample, SensorEntry,
+    SHOW_ALL, SHOW_NONE, SHOW_SOME, History, Monitor, Sample, SensorEntry,
     show_all_state, show_all_target)
 
 
@@ -43,6 +43,63 @@ class TestShowAll(unittest.TestCase):
         self.assertFalse(show_all_target(SHOW_ALL))
         self.assertFalse(show_all_target(SHOW_SOME))
         self.assertTrue(show_all_target(SHOW_NONE))
+
+
+def samples(n, t0=0):
+    return [Sample(t0 + i, 100 + i, 20 + i, 5e4 + i, 2.6e5 + i)
+            for i in range(n)]
+
+
+class TestHistory(unittest.TestCase):
+    def test_empty(self):
+        h = History()
+        self.assertEqual(len(h), 0)
+        self.assertEqual(list(h), [])
+        self.assertEqual(h, [])
+        self.assertEqual(len(h.column('t')), 0)
+        with self.assertRaises(IndexError):
+            h[0]  # pylint: disable=W0104
+
+    def test_extend_and_read(self):
+        h = History()
+        h.extend(samples(3))
+        h.extend([])
+        h.extend(samples(2, t0=3) + [Sample.gap(5)])
+        self.assertEqual(len(h), 6)
+        self.assertEqual(h[0], Sample(0, 100, 20, 5e4, 2.6e5))
+        self.assertEqual(h[-1], Sample.gap(5))
+        self.assertEqual(h[-2], Sample(4, 101, 21, 5e4 + 1, 2.6e5 + 1))
+        self.assertEqual(list(h.column('t')), [0, 1, 2, 3, 4, 5])
+        self.assertEqual(list(h.column('temp_c')[:2]), [20, 21])
+        self.assertTrue(math.isnan(h.column('pressure_psi')[-1]))
+        self.assertEqual(h, samples(3) + samples(2, t0=3) +
+                         [Sample.gap(5)])
+        for i in (6, -7):
+            with self.assertRaises(IndexError):
+                h[i]  # pylint: disable=W0104
+
+    def test_grows(self):
+        # Past the first capacity, a little at a time and all at once.
+        h = History(capacity=4)
+        for i in range(10):
+            h.extend(samples(1, t0=i))
+        h.extend(samples(3000, t0=10))
+        self.assertEqual(len(h), 3010)
+        self.assertGreaterEqual(h.data.shape[1], 3010)
+        self.assertEqual(list(h.column('t')), list(range(3010)))
+
+    def test_columns_are_views(self):
+        h = History()
+        h.extend(samples(3))
+        self.assertIs(h.column('t').base, h.data)
+
+    def test_from_columns(self):
+        h = History.from_columns([0, 1], [10, 11], [20, 21], [30, 31],
+                                 [40, 41])
+        self.assertEqual(h, [Sample(0, 10, 20, 30, 40),
+                             Sample(1, 11, 21, 31, 41)])
+        h.extend(samples(1, t0=2))
+        self.assertEqual(len(h), 3)
 
 
 class FixedSensor(FakeSensor):
@@ -78,7 +135,7 @@ class TestSensorEntry(unittest.TestCase):
         self.assertEqual(s.temp_freq, m.temp_freq)
         self.assertFalse(s.is_gap())
         self.assertEqual(self.entry.drain(), [])
-        self.assertIs(self.entry.latest(), s)
+        self.assertEqual(self.entry.latest(), s)
 
     def test_out_of_range_is_nan(self):
         self.sensor.out_of_range = True
@@ -191,6 +248,12 @@ class TestFakeHistory(unittest.TestCase):
 
     def test_none_by_default(self):
         self.assertEqual(self.make_monitor().add_sensor().history, [])
+
+    def test_is_a_history(self):
+        e = self.make_monitor(history_secs=10).add_sensor()
+        self.assertIsInstance(e.history, History)
+        e.history.extend(samples(1, t0=1e6))
+        self.assertEqual(len(e.history), 10 * model.HISTORY_RATE_HZ + 1)
 
     def test_history(self):
         m   = self.make_monitor(history_secs=100)
@@ -420,3 +483,10 @@ class TestSample(unittest.TestCase):
     def test_partial_nan_is_not_gap(self):
         s = Sample(1, math.nan, 22, math.nan, 262000)
         self.assertFalse(s.is_gap())
+
+    def test_equality(self):
+        self.assertEqual(Sample(1, 2, 3, 4, 5), Sample(1, 2, 3, 4, 5))
+        self.assertNotEqual(Sample(1, 2, 3, 4, 5), Sample(1, 2, 3, 4, 6))
+        # Gaps are equal, NaN and all.
+        self.assertEqual(Sample.gap(7), Sample.gap(7))
+        self.assertNotEqual(Sample.gap(7), Sample.gap(8))

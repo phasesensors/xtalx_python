@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest import mock
 
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import Sample
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import History, Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import (
     FOLLOW_PAD, FOLLOW_SECS, MouseReadout, PlotPanel, _fit_limits,
     wall_time_text)
@@ -24,8 +24,9 @@ class Entry:
         self.color     = None
         self.visible   = True
         self.connected = True
-        self.history   = [Sample(t, psi + t / 100, 22 + t / 1000, 50000,
-                                 262000) for t in range(10)]
+        self.history   = History()
+        self.history.extend([Sample(t, psi + t / 100, 22 + t / 1000, 50000,
+                                    262000) for t in range(10)])
 
     def latest(self):
         return self.history[-1]

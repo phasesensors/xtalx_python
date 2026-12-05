@@ -290,10 +290,9 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         Sets entry's series, in every plot, to its history.
         '''
         h = entry.history
-        X = [smp.t for smp in h]
+        X = h.column('t')
         for p, s in self.series[entry].items():
-            field = self.specs[p].field
-            s.set_x_y_data(X, [getattr(smp, field) for smp in h])
+            s.set_x_y_data(X, h.column(self.specs[p].field))
         # The tare point can move with the data.
         self._place_entry(entry)
 

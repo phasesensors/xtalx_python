@@ -163,6 +163,93 @@ class Sample:
                   self.temp_freq)
         return all(math.isnan(v) for v in values)
 
+    def _values(self):
+        return tuple(getattr(self, f) for f in self.__slots__)
+
+    def __eq__(self, other):
+        '''
+        Samples are equal if every field is, counting NaN as equal to NaN
+        (as in a gap).
+        '''
+        if not isinstance(other, Sample):
+            return NotImplemented
+        return all(a == b or (math.isnan(a) and math.isnan(b))
+                   for a, b in zip(self._values(), other._values()))
+
+    __hash__ = None
+
+    def __repr__(self):
+        return 'Sample%r' % (self._values(),)
+
+
+class History:
+    '''
+    A sensor's readings, in time order, as numpy float64 columns, one per
+    Sample field: about 40 bytes a reading, where Sample objects took about
+    250.  Appending is amortised O(1), as the columns double their capacity
+    when full.  Readings read back as Samples, by index or by iterating,
+    and whole fields as arrays with column(), which the plots use.
+    '''
+    FIELDS = Sample.__slots__
+
+    def __init__(self, capacity=1024):
+        self.n    = 0
+        self.data = np.empty((len(self.FIELDS), capacity))
+
+    @classmethod
+    def from_columns(cls, *columns):
+        '''
+        Returns a History holding the arrays columns, one per field in
+        FIELDS order, all the same length.
+        '''
+        h        = cls(0)
+        h.data   = np.array(columns, dtype=np.float64)
+        h.n      = h.data.shape[1]
+        return h
+
+    def __len__(self):
+        return self.n
+
+    def _reserve(self, n):
+        cap = self.data.shape[1]
+        if n <= cap:
+            return
+        data = np.empty((len(self.FIELDS), max(n, 2 * cap, 1024)))
+        data[:, :self.n] = self.data[:, :self.n]
+        self.data = data
+
+    def extend(self, samples):
+        '''
+        Appends samples, a list of Samples.
+        '''
+        k = len(samples)
+        if not k:
+            return
+        self._reserve(self.n + k)
+        self.data[:, self.n:self.n + k] = np.array(
+            [[getattr(smp, f) for smp in samples] for f in self.FIELDS])
+        self.n += k
+
+    def column(self, field):
+        '''
+        Returns a view of field's values, one per reading.
+        '''
+        return self.data[self.FIELDS.index(field), :self.n]
+
+    def __getitem__(self, i):
+        if not -self.n <= i < self.n:
+            raise IndexError('history index out of range')
+        return Sample(*self.data[:, i % self.n].tolist())
+
+    def __iter__(self):
+        for i in range(self.n):
+            yield self[i]
+
+    def __eq__(self, other):
+        return list(self) == list(other)
+
+    __hash__ = None
+
 
 # Errors from identifying, opening or claiming a USB device that is being
 # unplugged (macOS can list one for a moment after it has gone), still
@@ -177,7 +264,7 @@ def _wander(t, waves):
 
 def fake_history(sensor, t_end, secs, rng):
     '''
-    Returns secs seconds of readings from the fake sensor, as Samples at
+    Returns secs seconds of readings from the fake sensor, as a History at
     HISTORY_RATE_HZ ending just before t_end, of ambient conditions
     wandering by P_WANDER and T_WANDER.  The errors and noise are the
     sensor's, as in FakeSensor.get_perturbed_measurement(), but the
@@ -195,8 +282,8 @@ def fake_history(sensor, t_end, secs, rng):
           sensor.t_error_slope * (tc - AMBIENT_C) +
           rng.uniform(-sensor.t_noise_c, sensor.t_noise_c, n))
     m  = sensor.get_perturbed_measurement(AMBIENT_C, AMBIENT_PSI)
-    return [Sample(ti, pi, ci, m.pressure_freq, m.temp_freq)
-            for ti, pi, ci in zip(t.tolist(), p.tolist(), tc.tolist())]
+    return History.from_columns(t, p, tc, np.full(n, m.pressure_freq),
+                                np.full(n, m.temp_freq))
 
 
 class SensorEntry:
@@ -225,7 +312,7 @@ class SensorEntry:
         self.error     = None
         self.lock      = threading.Lock()
         self.pending   = []
-        self.history   = []
+        self.history   = History()
         self.color     = None
         self.last_ns   = 0
 
@@ -279,7 +366,7 @@ class SensorEntry:
         '''
         Returns the newest sample in history, or None.
         '''
-        return self.history[-1] if self.history else None
+        return self.history[-1] if len(self.history) else None
 
 
 class Monitor:

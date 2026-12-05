@@ -269,7 +269,7 @@ class TestXhtissReading(SpiaTestCase):
         entry = self.attach()
         wait_for(lambda: len(self.samples(entry)) >= 8)
         ss = self.samples(entry)
-        ns = [s.pressure_psi - 100 for s in ss]
+        ns = [round(s.pressure_psi - 100) for s in ss]
         # Every reading once, in order, with none missed.
         self.assertEqual(ns, list(range(ns[0], ns[0] + len(ns))))
         # Stamped with when they were taken: one sample period apart.
