@@ -8,12 +8,47 @@ A history is an array of columns: row 0 holds the times, in non-decreasing
 order, and each further row one field's values.  A row whose values are all
 NaN is a gap, marking a disconnection; a single NaN value is a reading out
 of range.
+
+With a limit on the number of points it may hold, a history keeps them in
+tiers.  Tier 0 holds the newest readings at full resolution, in half of the
+points; the other half goes to NTIERS older tiers of equal size, each
+thinned 2:1 more than the one before, so each covers twice the time.  When a
+tier overflows, its oldest chunk (at least 1/CHUNKS of the tier) is thinned
+into the next one; the last tier drops it.  Laid end to end, oldest first,
+the tiers stay in time order.
 '''
 import numpy as np
 
 
 # Thinning turns each group of up to GROUP readings into 2 points.
 GROUP = 4
+
+NTIERS       = 8
+CHUNKS       = 16
+MIN_CAPACITY = 2 * NTIERS * GROUP
+
+
+def tier_capacities(capacity):
+    '''
+    Returns the number of points each tier may hold, newest (tier 0)
+    first, for a history limited to capacity points.
+    '''
+    if capacity < MIN_CAPACITY:
+        raise ValueError('a history needs at least %d points'
+                         % MIN_CAPACITY)
+    return [capacity // 2] + [capacity // (2 * NTIERS)] * NTIERS
+
+
+def spill_size(count, cap):
+    '''
+    Returns how many of its oldest points a tier holding count points, of
+    cap, should pass on: none if it fits, else its excess but at least a
+    chunk, in whole groups, and at most all of them.
+    '''
+    if count <= cap:
+        return 0
+    n = max(count - cap, cap // CHUNKS)
+    return min(count, -(-n // GROUP) * GROUP)
 
 
 def thin(data):

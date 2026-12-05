@@ -4,8 +4,9 @@ import unittest
 
 import numpy as np
 
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import History
-from xtalx.tools.p_sensor.xtalx_monitor_app.tiers import thin
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import History, Sample
+from xtalx.tools.p_sensor.xtalx_monitor_app.tiers import (
+    MIN_CAPACITY, spill_size, thin, tier_capacities)
 
 
 NAN = float('nan')
@@ -122,3 +123,148 @@ class TestThin(unittest.TestCase):
                                      (3, 6, 20, 1e6, 2.6e5),
                                      (4, 8, 20, 1e6, 2.6e5),
                                      (7, 14, 20, 1e6, 2.6e5)])
+
+
+class TestTierCapacities(unittest.TestCase):
+    def test_half_then_equal_tiers(self):
+        self.assertEqual(tier_capacities(1024), [512] + [64] * 8)
+        self.assertEqual(tier_capacities(MIN_CAPACITY), [32] + [4] * 8)
+
+    def test_too_small(self):
+        with self.assertRaises(ValueError):
+            tier_capacities(MIN_CAPACITY - 1)
+
+    def test_spill_size(self):
+        # Nothing while it fits; then the excess but at least a chunk
+        # (1/16 of the tier), in whole groups of 4, and at most everything.
+        self.assertEqual(spill_size(128, 128), 0)
+        self.assertEqual(spill_size(129, 128), 8)
+        self.assertEqual(spill_size(150, 128), 24)
+        self.assertEqual(spill_size(17, 16), 4)
+        self.assertEqual(spill_size(6, 4), 4)
+        self.assertEqual(spill_size(5, 0), 5)
+
+
+def reading(t, v=0.0):
+    return Sample(t, v, 20, 5e4, 2.6e5)
+
+
+class TestTieredHistory(unittest.TestCase):
+    def feed(self, h, t0, n, value=lambda t: t % 7):
+        for t in range(t0, t0 + n):
+            h.extend([reading(t, value(t))])
+            self.check(h)
+
+    def check(self, h):
+        self.assertEqual(sum(h.counts), h.n)
+        if h.caps is not None:
+            for count, cap in zip(h.counts, h.caps):
+                self.assertLessEqual(count, cap)
+        self.assertTrue(np.all(np.diff(h.column('t')) > 0))
+
+    def test_unlimited(self):
+        h = History()
+        h.extend([reading(t) for t in range(5000)])
+        self.assertEqual(len(h), 5000)
+        self.assertEqual(h.counts[0], 5000)
+        self.assertEqual(h.generation, 0)
+
+    def test_newest_at_full_resolution(self):
+        h = History(limit=256)
+        self.feed(h, 0, 3000)
+        newest = h.counts[0]
+        self.assertGreater(newest, 128 * 15 // 16 - 4)
+        self.assertEqual(list(h.column('t')[-newest:]),
+                         list(range(3000 - newest, 3000)))
+
+    def test_bounded(self):
+        h = History(limit=256)
+        self.feed(h, 0, 20000)
+        self.assertLessEqual(len(h), 256)
+        self.assertLessEqual(h.data.shape[1], 256 + History.SLACK)
+        # The oldest readings have gone, and the tiers reach back most of
+        # the way they could if each were full: tier 0's 128 readings and
+        # 16 points in each of the others, standing for 2, 4, ... 256
+        # readings each.
+        ideal = 128 + 16 * sum(2 ** k for k in range(1, 9))
+        reach = 19999 - h.column('t')[0]
+        self.assertGreater(reach, 0.9 * ideal)
+        self.assertLessEqual(reach, ideal)
+
+    def test_generation_counts_spills(self):
+        h = History(limit=256)
+        self.feed(h, 0, 128)
+        self.assertEqual(h.generation, 0)
+        h.extend([reading(128)])
+        self.assertEqual(h.generation, 1)
+        # Tier 0 spilled a chunk, 8 readings, thinned to 4 points in tier 1.
+        self.assertEqual(h.counts[:2], [121, 4])
+        self.assertEqual(list(h.column('t')[:4]), [0, 3, 4, 7])
+
+    def test_spikes_survive_in_older_tiers(self):
+        h = History(limit=256)
+        self.feed(h, 0, 4000,
+                  lambda t: 50 if t == 1500 else -30 if t == 1501 else 0)
+        # Both are in tier 2 or older by now.
+        self.assertGreater(h.column('t')[sum(h.counts[2:])], 1501)
+        p = h.column('pressure_psi')
+        self.assertEqual(np.nanmax(p), 50)
+        self.assertEqual(np.nanmin(p), -30)
+
+    def test_gaps_survive_in_older_tiers(self):
+        h = History(limit=256)
+        self.feed(h, 0, 1000)
+        h.extend([Sample.gap(1000)])
+        self.feed(h, 1001, 1000)
+        # The gap has left tier 0.
+        self.assertGreater(h.column('t')[-h.counts[0]], 1000)
+        gaps = [s.t for s in h if s.is_gap()]
+        self.assertEqual(gaps, [1000])
+
+    def test_big_batches(self):
+        h = History(limit=256)
+        h.extend([reading(t) for t in range(10000)])
+        self.check(h)
+        self.assertLessEqual(len(h), 256)
+        self.assertEqual(h[-1], reading(9999))
+
+    def test_from_columns(self):
+        t = np.arange(5000.0)
+        h = History.from_columns(t, t % 7, t, t, t, limit=256)
+        self.check(h)
+        self.assertLessEqual(len(h), 256)
+        self.assertEqual(h.generation, 1)
+        self.assertEqual(h[-1].t, 4999)
+
+    def test_lowering_the_limit(self):
+        h = History()
+        h.extend([reading(t) for t in range(5000)])
+        h.set_limit(1024)
+        self.check(h)
+        self.assertLessEqual(len(h), 1024)
+        self.assertLessEqual(h.data.shape[1], 1024 + History.SLACK)
+        self.assertEqual(h.generation, 1)
+
+        h.set_limit(256)
+        self.check(h)
+        self.assertLessEqual(len(h), 256)
+        self.assertEqual(h.generation, 2)
+
+    def test_raising_the_limit(self):
+        h = History(limit=256)
+        self.feed(h, 0, 1000)
+        before = list(h)
+        gen    = h.generation
+        h.set_limit(1024)
+        self.assertEqual(list(h), before)
+        self.assertEqual(h.generation, gen)
+        self.feed(h, 1000, 1000)
+        self.assertGreater(len(h), 256)
+
+    def test_no_limit_again(self):
+        h = History(limit=256)
+        self.feed(h, 0, 1000)
+        n = len(h)
+        h.set_limit(None)
+        h.extend([reading(t) for t in range(1000, 2000)])
+        self.assertEqual(len(h), n + 1000)

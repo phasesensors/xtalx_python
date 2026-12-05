@@ -156,6 +156,30 @@ class TestPlotPanel(unittest.TestCase):
             self.pp.set_visible(self.b, True)
             self.assertView(set_y_lim.call_args.args, _fit_limits(10, 20.09))
 
+    def test_reloads_after_a_spill(self):
+        # Appending while the history only grows; reloading once its older
+        # readings have been thinned.
+        h = self.a.history
+        h.set_limit(64)
+        series = self.pp.series[self.a][self.top]
+        self.pp.append(self.a, [])
+        self.assertEqual(series.npoints(), len(h))
+        new = [Sample(t, 10, 22, 50000, 262000) for t in range(10, 12)]
+        h.extend(new)
+        with mock.patch.object(series, 'set_x_y_data',
+                               wraps=series.set_x_y_data) as set_data:
+            self.pp.append(self.a, new)
+            set_data.assert_not_called()
+        self.assertEqual(series.npoints(), len(h))
+
+        new = [Sample(t, 10, 22, 50000, 262000) for t in range(12, 200)]
+        gen = h.generation
+        h.extend(new)
+        self.assertGreater(h.generation, gen)
+        self.pp.append(self.a, new)
+        self.assertEqual(series.npoints(), len(h))
+        self.assertEqual(list(series.vertices[:, 0]), list(h.column('t')))
+
     def test_unchanged_readout_does_not_redraw(self):
         # The readout is refreshed at every update, 20 times a second; with
         # no new data, that mustn't redraw every series.

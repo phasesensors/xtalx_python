@@ -36,6 +36,7 @@ from xtalx.p_sensor.exception import XtalXException
 from xtalx.tools.simulation import (PressureController, PressureSensor,
                                     PressureVessel)
 
+from . import tiers
 from .readers import (SensorThread, SpiaThread, UsbScanner, XtiThread,
                       report_error)
 
@@ -189,32 +190,66 @@ class History:
     250.  Appending is amortised O(1), as the columns double their capacity
     when full.  Readings read back as Samples, by index or by iterating,
     and whole fields as arrays with column(), which the plots use.
+
+    With a limit, it holds at most about limit points, in tiers (see the
+    tiers module): older readings are thinned, and the oldest dropped.  The
+    tiers lie end to end in the columns, oldest first, so the columns stay
+    in time order.  counts[k] is the number of points in tier k, newest
+    (tier 0) first.  Each time older readings are thinned or dropped,
+    generation goes up by one, so the plots know to reload rather than
+    append.
     '''
     FIELDS = Sample.__slots__
 
-    def __init__(self, capacity=1024):
-        self.n    = 0
-        self.data = np.empty((len(self.FIELDS), capacity))
+    # Room for a few readings more than the limit, which arrive before tier
+    # 0 overflows.
+    SLACK = 1024
+
+    def __init__(self, capacity=1024, limit=None):
+        self.n          = 0
+        self.data       = np.empty((len(self.FIELDS), capacity))
+        self.counts     = [0] * (1 + tiers.NTIERS)
+        self.caps       = None
+        self.limit      = None
+        self.generation = 0
+        self.set_limit(limit)
 
     @classmethod
-    def from_columns(cls, *columns):
+    def from_columns(cls, *columns, limit=None):
         '''
         Returns a History holding the arrays columns, one per field in
-        FIELDS order, all the same length.
+        FIELDS order, all the same length, within limit points.
         '''
-        h        = cls(0)
-        h.data   = np.array(columns, dtype=np.float64)
-        h.n      = h.data.shape[1]
+        h           = cls(0)
+        h.data      = np.array(columns, dtype=np.float64)
+        h.n         = h.data.shape[1]
+        h.counts[0] = h.n
+        h.set_limit(limit)
         return h
 
     def __len__(self):
         return self.n
 
+    def set_limit(self, limit):
+        '''
+        Limits the history to about limit points, or none if None, thinning
+        or dropping older readings to fit.  Raising the limit makes room for
+        more, but readings already thinned stay thinned.
+        '''
+        self.limit = limit
+        self.caps  = None if limit is None else tiers.tier_capacities(limit)
+        self._fit()
+        if limit is not None and self.data.shape[1] > limit + self.SLACK:
+            self.data = self.data[:, :max(self.n, limit + self.SLACK)].copy()
+
     def _reserve(self, n):
         cap = self.data.shape[1]
         if n <= cap:
             return
-        data = np.empty((len(self.FIELDS), max(n, 2 * cap, 1024)))
+        size = max(2 * cap, 1024)
+        if self.limit is not None:
+            size = min(size, self.limit + self.SLACK)
+        data = np.empty((len(self.FIELDS), max(n, size)))
         data[:, :self.n] = self.data[:, :self.n]
         self.data = data
 
@@ -228,7 +263,40 @@ class History:
         self._reserve(self.n + k)
         self.data[:, self.n:self.n + k] = np.array(
             [[getattr(smp, f) for smp in samples] for f in self.FIELDS])
-        self.n += k
+        self.n         += k
+        self.counts[0] += k
+        self._fit()
+
+    def _fit(self):
+        '''
+        Spills each overflowing tier's oldest points into the next, newest
+        tier first, thinning them, or drops them from the last tier.
+        '''
+        if self.caps is None:
+            return
+        spilled = False
+        last    = len(self.caps) - 1
+        for k, cap in enumerate(self.caps):
+            amount = tiers.spill_size(self.counts[k], cap)
+            if not amount:
+                continue
+            start = sum(self.counts[k + 1:])
+            end   = start + amount
+            if k < last:
+                thinned = tiers.thin(self.data[:, start:end])
+            else:
+                thinned = self.data[:, :0]
+            m = thinned.shape[1]
+            self.data[:, start:start + m] = thinned
+            self.data[:, start + m:self.n - amount + m] = \
+                self.data[:, end:self.n]
+            self.n         -= amount - m
+            self.counts[k] -= amount
+            if k < last:
+                self.counts[k + 1] += m
+            spilled = True
+        if spilled:
+            self.generation += 1
 
     def column(self, field):
         '''

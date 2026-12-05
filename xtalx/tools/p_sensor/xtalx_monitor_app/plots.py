@@ -171,6 +171,9 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         self.ctx       = self.widget.ctx
         self.mode      = MODE_VALUES
         self.series    = {}
+        # The history generation each sensor's series were last loaded from
+        # (see model.History).
+        self.loaded    = {}
         self.following = True
         self.readout   = None
 
@@ -265,6 +268,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         for p, s in self.series.pop(entry).items():
             p.remove_series(s)
             self.shifts.pop(s, None)
+        self.loaded.pop(entry, None)
         self._refit()
 
     def set_visible(self, entry, visible):
@@ -293,6 +297,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         X = h.column('t')
         for p, s in self.series[entry].items():
             s.set_x_y_data(X, h.column(self.specs[p].field))
+        self.loaded[entry] = h.generation
         # The tare point can move with the data.
         self._place_entry(entry)
 
@@ -307,8 +312,12 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     def append(self, entry, samples):
         '''
         Appends new samples to the sensor's series in every plot, shown or
-        not.
+        not.  If older readings were thinned or dropped since the series
+        were loaded, reloads them instead.
         '''
+        if self.loaded.get(entry) != entry.history.generation:
+            self._load(entry)
+            return
         if not samples:
             return
         X = [s.t for s in samples]
