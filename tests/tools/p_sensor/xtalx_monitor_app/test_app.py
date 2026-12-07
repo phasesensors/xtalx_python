@@ -155,6 +155,17 @@ class TestMainWindow(unittest.TestCase):
             for s in w.plots.series[e].values():
                 self.assertEqual(s.npoints(), len(e.history))
 
+    def test_diagnostics_summary(self):
+        w = self.make_window(nsensors=2, fake_support=True, history_secs=10,
+                             memory_limit=GB)
+        lines = w.diagnostics_summary()
+        self.assertEqual(lines[0], 'memory limit: 1.00 GB')
+        self.assertTrue(lines[2].startswith(
+            'sensor FAKE-1 (fake, connected): %d points of '
+            % (10 * HISTORY_RATE_HZ)))
+        self.assertIn(' generation 0', lines[2])
+        self.assertTrue(lines[3].startswith('sensor FAKE-2 '))
+
 
 class TestMain(unittest.TestCase):
     def test_names_bundle_first(self):

@@ -26,7 +26,7 @@ import glotlib2.pyside6
 from xtalx.macos import activity, bundle
 from xtalx.tools.memory import physical_memory
 
-from . import model, settings, tiers
+from . import diagnostics, model, settings, tiers
 from .controller_panel import ControllerPanel
 from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
@@ -470,6 +470,30 @@ class MainWindow(QMainWindow):
         self.plots.update_readout(self.plots.readout)
         self.plots.tick(self.monitor.now_t())
 
+    def diagnostics_summary(self):
+        '''
+        Returns lines describing the monitor's state, for a diagnostics
+        dump: its limits, and each sensor's history and recording.
+        '''
+        m     = self.monitor
+        limit = m.memory_limit
+        lines = ['memory limit: %s' %
+                 ('none' if limit is None else '%.2f GB' % (limit / GB)),
+                 'history limit: %s' % m.history_limit]
+        for e in m.entries:
+            h = e.history
+            lines.append('sensor %s (%s, %s): %d points of %d capacity, '
+                         'limit %s, tiers %s, generation %d' %
+                         (e.name, e.kind,
+                          'connected' if e.connected else 'disconnected',
+                          len(h), h.data.shape[1], h.limit, h.counts,
+                          h.generation))
+        for key, rec in self.recorders.items():
+            for name, st in sorted(rec.status().items()):
+                lines.append('recording %s %s: %d waiting, %d sent' %
+                             (key, name, st.queued, st.pushed))
+        return lines
+
     # Shutdown.
     def shutdown(self):
         '''
@@ -668,10 +692,14 @@ def main(argv=None):
                      history_secs=args.history, msaa=args.msaa,
                      qsettings=qs, history_limit=args.history_limit,
                      memory_limit=memory_limit_bytes(args.memory_limit, qs))
+    # SIGUSR1 writes a diagnostics dump; see the diagnostics module.
+    diag = diagnostics.DumpOnSignal(w.diagnostics_summary,
+                                    lambda f: QTimer.singleShot(0, f))
     try:
         w.show()
         rc = app.exec()
     finally:
+        diag.shutdown()
         # Quitting doesn't always close the window first.  No sensor thread
         # may still be running when the interpreter shuts down (the threads
         # aren't daemons, so it would hang), and the window must be
