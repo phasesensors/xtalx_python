@@ -31,6 +31,7 @@ from .controller_panel import ControllerPanel
 from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
 from .recorder import ConnectionChecker, Recorder
+from .sensor_info import SensorInfoPanel
 from .sensor_list import SensorListPanel
 from .status_bar import MouseStatus
 from .settings import GB
@@ -153,9 +154,11 @@ class MainWindow(QMainWindow):
         self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns,
                                  follow_secs=follow_secs)
         self.sensors = SensorListPanel(can_add=fake_support)
+        self.info    = SensorInfoPanel()
         self.ctl     = ControllerPanel() if fake_support else None
 
-        # Sidebar: the view selector above the sensor list.
+        # Sidebar: the view selector above the sensor list, and the selected
+        # sensor's details below it.
         sidebar = QWidget()
         sl      = QVBoxLayout(sidebar)
         sl.setContentsMargins(6, 6, 0, 6)
@@ -187,6 +190,8 @@ class MainWindow(QMainWindow):
         sl.addLayout(rows)
         sl.addSpacing(6)
         sl.addWidget(self.sensors, 1)
+        sl.addSpacing(6)
+        sl.addWidget(self.info)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(sidebar)
@@ -212,6 +217,7 @@ class MainWindow(QMainWindow):
         self.plots.mouse_data.connect(self._mouse_moved)
         self.sensors.visibility_changed.connect(self._visibility_changed)
         self.sensors.selection_changed.connect(self._update_buttons)
+        self.sensors.selection_changed.connect(self._update_info)
         self.sensors.plus_clicked.connect(self._plus)
         self.sensors.minus_clicked.connect(self._minus)
         if self.ctl is not None:
@@ -326,6 +332,7 @@ class MainWindow(QMainWindow):
                 [e for e in m.entries if e.connected and not e.is_real],
                 m.controller_entry)
         self._update_buttons()
+        self._update_info()
         self._update_readout()
 
     def _update_buttons(self):
@@ -343,6 +350,13 @@ class MainWindow(QMainWindow):
         else:
             minus_tip = None
         self.sensors.set_button_tips(plus_tip, minus_tip)
+
+    def _update_info(self):
+        '''
+        Shows the selected sensor's details, which change when it
+        reconnects (as another SPIA, or with new firmware).
+        '''
+        self.info.set_entry(self.sensors.selected_entry())
 
     def _plus(self):
         entry = self.sensors.selected_entry()

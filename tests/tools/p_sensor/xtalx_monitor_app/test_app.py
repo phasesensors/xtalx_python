@@ -20,6 +20,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
     open_settings, parse_args, wait_for_recorders)
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
     HISTORY_RATE_HZ, Sample)
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_info import NO_SENSOR
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     PRESSURE_ROLE, WIDEST_NAME)
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import MSAA
@@ -168,6 +169,21 @@ class TestMainWindow(unittest.TestCase):
         self.assertEqual(w.findChild(QSplitter).sizes()[0],
                          w.sensors.list_width(WIDEST_NAME) + m.left() +
                          m.right())
+
+    def test_sensor_info(self):
+        # The selected sensor's details, updated as it changes.
+        w = self.make_window(nsensors=2, fake_support=True)
+        self.assertEqual(w.info.name.text(), NO_SENSOR)
+        e = w.monitor.entries[1]
+        w.sensors.list.setCurrentRow(1)
+        self.assertEqual(w.info.name.text(), e.name)
+        self.assertEqual(w.info.calibration.text(),
+                         'Calibration ID \N{EN DASH}')
+        e.sensor.report_id = 1536
+        w._sensors_changed()
+        self.assertEqual(w.info.calibration.text(), 'Calibration ID 1536')
+        w.sensors.list.clearSelection()
+        self.assertEqual(w.info.name.text(), NO_SENSOR)
 
     def test_mode_combo(self):
         w = self.make_window()
