@@ -6,6 +6,8 @@ import time
 import unittest
 from unittest import mock
 
+from glotlib2.sorted_x_series import SortedXSeries
+
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import History, Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import (
     FOLLOW_PAD, FOLLOW_SECS, MouseReadout, PlotPanel, _fit_limits,
@@ -307,3 +309,152 @@ class TestPlotPanel(unittest.TestCase):
         with mock.patch('time.monotonic', return_value=100 + TARE_SECS * 2):
             self.pp.toggle_tare(self.top)
         self.assertView(self.pp.saved_views[self.top][True], tared)
+
+
+class TestReserve(unittest.TestCase):
+    '''
+    The series get room for exactly their history's limit plus its slack,
+    once they would hold more than half of that.
+    '''
+    # With a limit of 2000, the series reserve room for 3024 points once
+    # they hold more than 1512.
+    LIMIT = 2000
+    SIZE  = LIMIT + History.SLACK
+    HALF  = SIZE // 2
+
+    def setUp(self):
+        get_app()
+        self.pp = PlotPanel()
+        self.addCleanup(self.pp.widget.deleteLater)
+        self.addCleanup(self.pp.shutdown)
+        self.a = Entry('A', 10)
+        self.set_limit(self.LIMIT)
+        self.pp.add_entry(self.a)
+
+    def set_limit(self, limit):
+        # Only the limit itself, without thinning, so that the history
+        # holds as many points as each test needs.  The plots go by its
+        # value and the history's length.
+        self.a.history.limit = limit
+
+    def series(self):
+        return list(self.pp.series[self.a].values())
+
+    def spy(self):
+        '''
+        Returns mocks of each series' reserve(), which still reserve.
+        '''
+        mocks = []
+        for s in self.series():
+            patch = mock.patch.object(s, 'reserve', wraps=s.reserve)
+            mocks.append(patch.start())
+            self.addCleanup(patch.stop)
+        return mocks
+
+    def grow(self, n, batch=100):
+        '''
+        Grows A's history to n points, appending them to the plots in
+        batches.
+        '''
+        h = self.a.history
+        while len(h) < n:
+            t   = len(h)
+            new = [Sample(t + i, 10, 22, 50000, 262000)
+                   for i in range(min(batch, n - t))]
+            h.extend(new)
+            self.pp.append(self.a, new)
+
+    def assertReserved(self, mocks, *sizes):
+        for m in mocks:
+            self.assertEqual(m.call_args_list,
+                             [mock.call(size) for size in sizes])
+
+    def test_not_below_half(self):
+        mocks = self.spy()
+        self.grow(self.HALF)
+        self.assertReserved(mocks)
+
+    def test_at_half(self):
+        mocks = self.spy()
+        self.grow(self.HALF)
+        self.grow(self.HALF + 1)
+        self.assertReserved(mocks, self.SIZE)
+
+        # Past the power of two that doubling would have grown to (4096),
+        # the series still fit, without moving.
+        bufs = [s._vbuf for s in self.series()]  # pylint: disable=W0212
+        self.grow(self.SIZE)
+        for s, buf in zip(self.series(), bufs):
+            self.assertIs(s._vbuf, buf)  # pylint: disable=W0212
+            self.assertEqual(len(buf), self.SIZE)
+            self.assertEqual(s.npoints(), self.SIZE)
+
+    def test_once(self):
+        mocks = self.spy()
+        self.grow(self.SIZE - 24)
+        self.assertReserved(mocks, self.SIZE)
+
+        # Nor again when the series are reloaded.
+        self.a.history.generation += 1
+        self.pp.append(self.a, [])
+        self.assertReserved(mocks, self.SIZE)
+
+    def test_no_limit(self):
+        self.set_limit(None)
+        mocks = self.spy()
+        self.grow(2 * self.SIZE)
+        self.pp._load(self.a)  # pylint: disable=W0212
+        self.assertReserved(mocks)
+
+    def test_limit_falls(self):
+        # Nothing shrinks, so a smaller limit reserves nothing.
+        mocks = self.spy()
+        self.grow(self.HALF + 1)
+        self.set_limit(self.LIMIT // 2)
+        self.grow(self.HALF + 200)
+        self.a.history.generation += 1
+        self.pp.append(self.a, [])
+        self.assertReserved(mocks, self.SIZE)
+
+    def test_limit_rises(self):
+        mocks = self.spy()
+        self.grow(self.HALF + 1)
+        self.set_limit(2 * self.LIMIT)
+        size = 2 * self.LIMIT + History.SLACK
+        self.grow(size // 2)
+        self.assertReserved(mocks, self.SIZE)
+        self.grow(size // 2 + 1)
+        self.assertReserved(mocks, self.SIZE, size)
+        self.grow(size)
+        self.assertReserved(mocks, self.SIZE, size)
+
+    def test_before_loading(self):
+        # A history already past half is reserved for before it's loaded:
+        # loading it first would grow the series' level-of-detail pyramid,
+        # and at the next paint their GL buffer, to 4096 points.
+        b = Entry('B', 20)
+        b.history.limit = self.LIMIT
+        b.history.extend([Sample(t, 20, 22, 50000, 262000)
+                          for t in range(10, self.SIZE - 24)])
+        calls = []
+
+        def spy(name):
+            orig = getattr(SortedXSeries, name)
+
+            def call(s, *args):
+                calls.append(name)
+                return orig(s, *args)
+            return mock.patch.object(SortedXSeries, name, call)
+
+        with spy('reserve'), spy('set_x_y_data'):
+            self.pp.add_entry(b)
+        for s in self.pp.series[b].values():
+            self.assertIsInstance(s, SortedXSeries)
+        self.assertEqual(calls, ['reserve'] * 4 + ['set_x_y_data'] * 4)
+        self.assertEqual(self.pp.reserved[b], self.SIZE)
+
+    def test_forgotten_on_removal(self):
+        self.grow(self.HALF + 1)
+        self.assertEqual(self.pp.reserved, {self.a: self.SIZE})
+        self.pp.remove_entry(self.a)
+        self.assertEqual(self.pp.reserved, {})

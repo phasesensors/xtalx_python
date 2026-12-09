@@ -174,6 +174,9 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         # The history generation each sensor's series were last loaded from
         # (see model.History).
         self.loaded    = {}
+        # The number of points each sensor's series have room reserved for,
+        # if any (see _reserve()).
+        self.reserved  = {}
         self.following = True
         self.readout   = None
 
@@ -269,6 +272,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             p.remove_series(s)
             self.shifts.pop(s, None)
         self.loaded.pop(entry, None)
+        self.reserved.pop(entry, None)
         self._refit()
 
     def set_visible(self, entry, visible):
@@ -295,11 +299,40 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         '''
         h = entry.history
         X = h.column('t')
+        self._reserve(entry)
         for p, s in self.series[entry].items():
             s.set_x_y_data(X, h.column(self.specs[p].field))
         self.loaded[entry] = h.generation
         # The tare point can move with the data.
         self._place_entry(entry)
+
+    def _reserve(self, entry):
+        '''
+        Called before entry's series are loaded or appended to, to hold as
+        many points as its history.  Once that is more than half of the
+        history's limit plus its slack, reserves room for exactly that many
+        points in every series, unless they already have room for as many.
+
+        glotlib2 grows a series' vertex array, GL buffer and level-of-detail
+        pyramid to the next power of two above what they need, so up to
+        twice that, unless reserved.  Nothing ever shrinks, though, so the
+        reserve waits: each sensor's share of memory falls as the others
+        connect, and reserving at once would leave the first sensor room
+        for all of it.  Until the series hold more than half the size,
+        doubling keeps them within it.  The reserve comes before the series
+        grow, as growing past half the size can itself overshoot it: a
+        reload, or a large batch of points, can jump past the last power of
+        two within it.
+        '''
+        h = entry.history
+        if h.limit is None:
+            return
+        size = h.limit + h.SLACK
+        if 2 * len(h) <= size or size <= self.reserved.get(entry, 0):
+            return
+        for s in self.series[entry].values():
+            s.reserve(size)
+        self.reserved[entry] = size
 
     def set_follow_secs(self, follow_secs):
         '''
@@ -320,6 +353,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             return
         if not samples:
             return
+        self._reserve(entry)
         X = [s.t for s in samples]
         for p, s in self.series[entry].items():
             field = self.specs[p].field
