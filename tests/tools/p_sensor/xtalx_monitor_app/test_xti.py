@@ -212,6 +212,14 @@ class TestScanning(XtiTestCase):
             self.assertTrue(e.sensor.configured)
         self.assertEqual(self.monitor.entries, [e for e, _ in attached])
 
+    def test_discard_after_attaching(self):
+        self.monitor.set_discard_secs(5)
+        self.plug('XTI-10-1', 5)
+        attached = self.scan_and_attach()
+        self.assertEqual(len(attached), 1)
+        self.assertGreater(attached[0][0].discard_until,
+                           time.monotonic() + 4)
+
     def test_found_waits_for_attach(self):
         self.plug('XTI-10-1', 5)
         self.monitor.scan_usb()

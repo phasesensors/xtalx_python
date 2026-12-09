@@ -203,6 +203,22 @@ class TestRecording(unittest.TestCase):
         self.assertEqual([(n, p['time_ns']) for n, p in rec.records],
                          [('S-1', 1234)])
 
+    def test_discarded(self):
+        # Readings before discard_until are neither kept nor recorded.
+        rec     = ListRecorder()
+        monitor = Monitor(period=PERIOD, recorders=[rec])
+        sensor  = FixedSensor('S-1', *monitor.polys)
+        entry   = SensorEntry(monitor, 'S-1', sensor, kind=model.KIND_XTI)
+        entry.discard_for(10)
+        entry.post(sensor.read_measurement())
+        self.assertEqual((rec.records, entry.drain()), ([], []))
+        now = time.monotonic()
+        with mock.patch.object(model.time, 'monotonic',
+                               return_value=now + 10.5):
+            entry.post(sensor.read_measurement())
+        self.assertEqual(len(rec.records), 1)
+        self.assertEqual(len(entry.drain()), 1)
+
     def test_every_recorder(self):
         recs    = [ListRecorder(), ListRecorder()]
         monitor = Monitor(period=PERIOD, recorders=recs)
@@ -323,6 +339,33 @@ class TestMonitor(unittest.TestCase):
     def samples(self, entry):
         entry.drain()
         return [s for s in entry.history if not s.is_gap()]
+
+    def assert_discarded(self, e, t0):
+        '''
+        Checks that e's readings are dropped for about 0.3 seconds after
+        t0, and come after that.
+        '''
+        time.sleep(0.15)
+        self.assertEqual(e.drain(), [])
+        wait_for(e.drain)
+        self.assertGreater(e.history[-1].t, t0 + 0.25)
+
+    def test_discard_after_connecting(self):
+        # Each time a sensor connects, its readings are dropped for
+        # discard_secs.  (The first sensor is the controller's, which can't
+        # be disconnected.)
+        m = self.monitor
+        m.add_sensor()
+        m.set_discard_secs(0.3)
+        t0 = m.now_t()
+        e  = m.add_sensor()
+        self.assert_discarded(e, t0)
+
+        m.disconnect(e)
+        e.drain()
+        t0 = m.now_t()
+        m.connect(e)
+        self.assert_discarded(e, t0)
 
     def test_names_never_reused(self):
         m  = self.monitor

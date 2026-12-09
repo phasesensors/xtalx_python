@@ -380,6 +380,11 @@ class SensorEntry:
     that made the sensor depart, if it did.  adapter is the serial number
     of the SPIA an XHTISS was last read through, or None.
 
+    Readings posted before discard_until (a time.monotonic() time) are
+    dropped: not kept, plotted or recorded.  A sensor just powered on gives
+    nonsense until its crystals oscillate, so the monitor sets it each
+    time the sensor connects (see discard_for()).
+
     history is only touched by the thread that calls drain() (the GUI);
     the reading thread only appends to pending, under the lock.
 
@@ -403,6 +408,7 @@ class SensorEntry:
         self.color     = None
         self.last_ns   = 0
         self.adapter   = None
+        self.discard_until = 0
 
     @property
     def is_real(self):
@@ -420,15 +426,25 @@ class SensorEntry:
         self.last_ns = max(time_ns, self.last_ns + 1)
         return self.last_ns
 
+    def discard_for(self, secs):
+        '''
+        Drops the readings posted for the next secs seconds.
+        '''
+        with self.lock:
+            self.discard_until = time.monotonic() + secs
+
     def post(self, m, time_ns=None):
         '''
         Queues a Measurement from the reading thread, taken at time_ns
         (by default m.time_ns), and hands it to the monitor's recorders,
-        stamped no earlier than the last reading.
+        stamped no earlier than the last reading.  Drops it instead before
+        discard_until.
         '''
         if time_ns is None:
             time_ns = m.time_ns
         with self.lock:
+            if time.monotonic() < self.discard_until:
+                return
             time_ns = self._stamp(time_ns)
             self.pending.append(Sample(
                 self.monitor.ns_to_t(time_ns), _nan(m.pressure_psi),
@@ -467,6 +483,8 @@ class Monitor:
     can't be disconnected or removed.  Fake sensors are named FAKE-1,
     FAKE-2, ... in the order they are added, and names are never reused.
     Each starts with history_secs of fake history (see fake_history()).
+    Each sensor's readings are dropped for discard_secs after it connects
+    or reconnects, while its crystals start oscillating.
     Every sensor's history keeps at most about history_limit points if
     given, else an equal share of memory_limit bytes (see
     points_per_sensor()), else all of them (see History).
@@ -503,8 +521,9 @@ class Monitor:
                  make_xhtiss=xtalx.p_sensor.XHTISS, claim=claim_interfaces,
                  dispose=usb.util.dispose_resources, recorders=(),
                  record_fakes=False, history_limit=None,
-                 memory_limit=None):
+                 memory_limit=None, discard_secs=0):
         self.period            = period
+        self.discard_secs      = discard_secs
         self.rng               = random.Random(seed)
         self.history_secs      = history_secs
         self.history_limit     = history_limit
@@ -598,6 +617,7 @@ class Monitor:
         '''
         assert not entry.connected and not entry.is_real
         entry.error  = None
+        entry.discard_for(self.discard_secs)
         entry.thread = SensorThread(entry, self._before_sample, self.period,
                                     self.rng)
         entry.thread.start()
@@ -717,6 +737,7 @@ class Monitor:
                 continue
 
             entry, is_new = self._entry_for(obj, KIND_XTI)
+            entry.discard_for(self.discard_secs)
             entry.thread  = XtiThread(entry, self.dispose)
             entry.thread.start()
             attached.append((entry, is_new))
@@ -769,6 +790,7 @@ class Monitor:
                 entry, is_new = self._entry_for(xhtiss, KIND_XHTISS)
                 entry.thread  = t
                 entry.adapter = t.spia.serial_num
+                entry.discard_for(self.discard_secs)
                 t.entry       = entry
                 t.attached.set()
                 results.append(('attached', entry, is_new))
@@ -885,6 +907,13 @@ class Monitor:
         if not rates:
             return HISTORY_RATE_HZ
         return float(np.median(rates))
+
+    def set_discard_secs(self, secs):
+        '''
+        Drops each sensor's readings for secs seconds after it next
+        connects.
+        '''
+        self.discard_secs = secs
 
     def set_memory_limit(self, memory_limit):
         '''

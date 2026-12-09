@@ -265,6 +265,13 @@ class TestXhtissReading(SpiaTestCase):
         self.assertTrue(entry.is_real)
         self.assertIs(entry.thread, self.monitor.spias['XSPI-2-1'])
 
+    def test_discard_after_attaching(self):
+        self.monitor.set_discard_secs(5)
+        self.plug_spia()
+        self.start()
+        _, entry, _ = self.wait_event('attached')
+        self.assertGreater(entry.discard_until, time.monotonic() + 4)
+
     def test_adapter_remembered(self):
         # The SPIA's serial number, kept after the sensor is lost.
         entry = self.attach()
