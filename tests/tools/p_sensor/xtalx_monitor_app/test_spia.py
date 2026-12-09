@@ -265,6 +265,16 @@ class TestXhtissReading(SpiaTestCase):
         self.assertTrue(entry.is_real)
         self.assertIs(entry.thread, self.monitor.spias['XSPI-2-1'])
 
+    def test_adapter_remembered(self):
+        # The SPIA's serial number, kept after the sensor is lost.
+        entry = self.attach()
+        self.assertEqual(entry.adapter, 'XSPI-2-1')
+        with quiet():
+            self.wirings['XSPI-2-1'].read_error = XtalXException('Unwired')
+            self.wait_event('lost')
+        self.assertFalse(entry.connected)
+        self.assertEqual(entry.adapter, 'XSPI-2-1')
+
     def test_each_reading_posted_once_when_taken(self):
         entry = self.attach()
         wait_for(lambda: len(self.samples(entry)) >= 8)

@@ -157,6 +157,10 @@ class TestSensorEntry(unittest.TestCase):
         self.assertIsNone(self.entry.latest())
         self.assertFalse(self.entry.connected)
 
+    def test_no_adapter(self):
+        # Only an XHTISS is read through an adapter.
+        self.assertIsNone(self.entry.adapter)
+
     def test_latest_reading(self):
         a = Sample(1, 10.0, 20.0, 50000.0, 262000.0)
         b = Sample(2, math.nan, 20.0, 50000.0, 262000.0)

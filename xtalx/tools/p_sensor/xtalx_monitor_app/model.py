@@ -376,8 +376,9 @@ class SensorEntry:
     '''
     A sensor known to the monitor, connected or not.  Its history stays
     after it disconnects and resumes in the same series if it reconnects.
-    kind is KIND_FAKE or KIND_XTI.  error is the exception that made the
-    sensor depart, if it did.
+    kind is KIND_FAKE, KIND_XTI or KIND_XHTISS.  error is the exception
+    that made the sensor depart, if it did.  adapter is the serial number
+    of the SPIA an XHTISS was last read through, or None.
 
     history is only touched by the thread that calls drain() (the GUI);
     the reading thread only appends to pending, under the lock.
@@ -401,6 +402,7 @@ class SensorEntry:
         self.history   = History()
         self.color     = None
         self.last_ns   = 0
+        self.adapter   = None
 
     @property
     def is_real(self):
@@ -766,6 +768,7 @@ class Monitor:
                 _, t, xhtiss = event
                 entry, is_new = self._entry_for(xhtiss, KIND_XHTISS)
                 entry.thread  = t
+                entry.adapter = t.spia.serial_num
                 t.entry       = entry
                 t.attached.set()
                 results.append(('attached', entry, is_new))
