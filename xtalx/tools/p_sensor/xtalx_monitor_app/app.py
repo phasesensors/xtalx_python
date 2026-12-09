@@ -265,10 +265,13 @@ class MainWindow(QMainWindow):
                 [(dest, self.rec_enabled[dest.key], self.recorders[dest.key],
                   self.checkers[dest.key])
                  for dest in settings.DESTINATIONS],
-                (self.monitor, slider_max(physical_memory())), self)
+                (self.monitor, slider_max(physical_memory())), self.monitor,
+                self)
             self.settings_dialog.changed.connect(self._recording_changed)
             self.settings_dialog.memory_changed.connect(
                 self._memory_changed)
+            self.settings_dialog.discard_changed.connect(
+                self._discard_changed)
         self.settings_dialog.show()
         self.settings_dialog.raise_()
         self.settings_dialog.activateWindow()
@@ -276,6 +279,10 @@ class MainWindow(QMainWindow):
     def _memory_changed(self, limit):
         if self.qsettings is not None:
             settings.save_memory_limit(self.qsettings, limit)
+
+    def _discard_changed(self, secs):
+        if self.qsettings is not None:
+            settings.save_discard_secs(self.qsettings, secs)
 
     def _recording_changed(self, dest, enabled):
         if enabled and not self.rec_enabled[dest.key]:

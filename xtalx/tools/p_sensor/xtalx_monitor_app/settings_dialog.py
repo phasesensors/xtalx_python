@@ -1,10 +1,10 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
 '''
-The Settings dialog: the memory limit for the sensors' readings; and for
-each recording destination, whether its server answers, a button that
-turns recording on or off, and how each sensor's readings are getting
-on.
+The Settings dialog: the memory limit for the sensors' readings; how long
+to drop a sensor's readings for after it connects; and for each recording
+destination, whether its server answers, a button that turns recording on
+or off, and how each sensor's readings are getting on.
 '''
 import math
 import time
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QGroupBox,
 
 from . import tiers
 from .recorder import CHECKING
-from .settings import GB
+from .settings import DISCARD_STEP_SECS, GB, MAX_DISCARD_SECS
 
 
 REFRESH_MS = 1000
@@ -57,6 +57,11 @@ MB          = 2**20
 MEMORY_STEP = GB // 4
 NO_SIZE_MAX = 32 * GB
 MAX_TICKS   = 16
+
+# The Memory and Filtering sections share the top of the dialog in these
+# proportions.
+MEMORY_STRETCH    = 2
+FILTERING_STRETCH = 1
 
 
 def set_secondary_color(widget):
@@ -563,6 +568,8 @@ class MemoryBox(QGroupBox):
         layout.addWidget(about)
         layout.addLayout(row)
         layout.addWidget(self.reach)
+        # Beside the Filtering section, which may be taller.
+        layout.addStretch(1)
 
         if monitor.history_limit is not None:
             self.slider.setEnabled(False)
@@ -616,30 +623,120 @@ class MemoryBox(QGroupBox):
                                       m.reading_rate()))
 
 
+def discard_text(secs):
+    '''
+    Returns how long readings are dropped for after a sensor connects, e.g.
+    "2.0 seconds", or "Off" for none.
+    '''
+    return 'Off' if secs <= 0 else '%.1f seconds' % secs
+
+
+class FilterBox(QGroupBox):
+    '''
+    How long to drop each sensor's readings for after it connects, while
+    its crystals start oscillating: from 0 to MAX_DISCARD_SECS, set with a
+    slider in steps of DISCARD_STEP_SECS, with ticks every second.  The
+    time is given to monitor when the slider is let go (or moved by
+    keyboard), and changed is then emitted with it, in seconds.  It applies
+    from each sensor's next connection.
+    '''
+    changed = Signal(float)
+
+    def __init__(self, monitor, parent=None):
+        super().__init__('Filtering', parent)
+        self.monitor = monitor
+
+        about = QLabel(
+            'Each time a sensor connects, its readings are dropped for this '
+            'long, while its crystals start oscillating.')
+        about.setWordWrap(True)
+
+        name       = QLabel('Discard after connecting')
+        self.value = secondary_label()
+
+        steps       = round(MAX_DISCARD_SECS / DISCARD_STEP_SECS)
+        per_second  = round(1 / DISCARD_STEP_SECS)
+        self.slider = MemorySlider()
+        self.slider.setRange(0, steps)
+        self.slider.setSingleStep(1)
+        self.slider.setPageStep(per_second)
+        self.slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        self.slider.setTickInterval(per_second)
+        self.slider.setValue(round(monitor.discard_secs / DISCARD_STEP_SECS))
+        self.slider.valueChanged.connect(self._value_changed)
+        self.slider.sliderReleased.connect(self._apply)
+        self.ends = (SliderEndLabel('0 s', self.slider),
+                     SliderEndLabel('%g s' % MAX_DISCARD_SECS, self.slider))
+        row = QHBoxLayout()
+        row.addWidget(self.ends[0])
+        row.addWidget(self.slider, 1)
+        row.addWidget(self.ends[1])
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(about)
+        layout.addWidget(name)
+        layout.addWidget(self.value)
+        layout.addLayout(row)
+        layout.addStretch(1)
+        self._show(monitor.discard_secs)
+
+    def secs(self):
+        '''
+        Returns the time the slider is set to, in seconds.
+        '''
+        return round(self.slider.value() * DISCARD_STEP_SECS, 6)
+
+    def _show(self, secs):
+        self.value.setText(discard_text(secs))
+
+    def _value_changed(self, _value):
+        if self.slider.isSliderDown():
+            self._show(self.secs())
+        else:
+            self._apply()
+
+    def _apply(self):
+        secs = self.secs()
+        self._show(secs)
+        if secs != self.monitor.discard_secs:
+            self.monitor.set_discard_secs(secs)
+            self.changed.emit(secs)
+
+
 class SettingsDialog(QDialog):
     '''
     The Settings dialog, for the destinations in boxes: (Destination,
     enabled, Recorder, ConnectionChecker) tuples, and, if
-    memory is given, a (Monitor, max_bytes) pair for the MemoryBox.  While
+    memory is given, a (Monitor, max_bytes) pair for the MemoryBox, and if
+    filtering is given, the Monitor for the FilterBox beside it.  While
     it's shown, it checks that each destination's server answers.  changed
     is emitted with (Destination, enabled) when the user turns one on or
-    off, and memory_changed with the new memory limit, in bytes.
+    off, memory_changed with the new memory limit, in bytes, and
+    discard_changed with the new time to drop readings for, in seconds.
     It isn't modal, so it can stay open to watch the recording, and has no
     buttons of its own: it's closed like any window.
     '''
-    changed        = Signal(object, object)
-    memory_changed = Signal(object)
+    changed         = Signal(object, object)
+    memory_changed  = Signal(object)
+    discard_changed = Signal(float)
 
-    def __init__(self, boxes, memory=None, parent=None):
+    def __init__(self, boxes, memory=None, filtering=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Settings')
-        self.boxes  = []
-        self.memory = None
-        layout      = QVBoxLayout(self)
+        self.boxes     = []
+        self.memory    = None
+        self.filtering = None
+        layout         = QVBoxLayout(self)
+        top            = QHBoxLayout()
         if memory is not None:
             self.memory = MemoryBox(*memory)
             self.memory.changed.connect(self.memory_changed)
-            layout.addWidget(self.memory)
+            top.addWidget(self.memory, MEMORY_STRETCH)
+        if filtering is not None:
+            self.filtering = FilterBox(filtering)
+            self.filtering.changed.connect(self.discard_changed)
+            top.addWidget(self.filtering, FILTERING_STRETCH)
+        layout.addLayout(top)
         row = QHBoxLayout()
         for dest, enabled, rec, checker in boxes:
             box = DestinationBox(dest, enabled, rec, checker)
