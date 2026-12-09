@@ -425,7 +425,16 @@ class MainWindow(QMainWindow):
 
     # Periodic update.
     def _drain(self, entry):
-        self.plots.append(entry, entry.drain())
+        '''
+        Moves the sensor's new readings into its plots, and shows the
+        newest one's pressure in the sensor list.  A gap (the sensor
+        disconnecting) leaves the last pressure there.
+        '''
+        new = entry.drain()
+        self.plots.append(entry, new)
+        s = model.latest_reading(new)
+        if s is not None:
+            self.sensors.set_pressure(entry, s.pressure_psi)
 
     def _update_real_sensors(self):
         '''

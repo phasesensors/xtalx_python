@@ -190,6 +190,17 @@ class Sample:
         return 'Sample%r' % (self._values(),)
 
 
+def latest_reading(samples):
+    '''
+    Returns the newest of samples, a list of Samples, that isn't a gap, or
+    None if there is none.
+    '''
+    for s in reversed(samples):
+        if not s.is_gap():
+            return s
+    return None
+
+
 class History:
     '''
     A sensor's readings, in time order, as numpy float64 columns, one per

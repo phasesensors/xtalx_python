@@ -2,6 +2,7 @@
 # All rights reserved.
 import contextlib
 import io
+import math
 import os
 import sys
 import unittest
@@ -17,7 +18,9 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
     APP_NAME, BUNDLE_ID, GB, MainWindow, default_memory_limit,
     default_memory_text, memory_limit_bytes, open_settings, parse_args,
     wait_for_recorders)
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import HISTORY_RATE_HZ
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
+    HISTORY_RATE_HZ, Sample)
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import PRESSURE_ROLE
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import MSAA
 
 from .qt_app import get_app
@@ -154,6 +157,33 @@ class TestMainWindow(unittest.TestCase):
             self.assertEqual(len(e.history), 10 * HISTORY_RATE_HZ)
             for s in w.plots.series[e].values():
                 self.assertEqual(s.npoints(), len(e.history))
+
+    def test_pressures_reach_sensor_list(self):
+        w = self.make_window(nsensors=3, fake_support=True)
+        # No more readings but the test's own.
+        w.monitor.shutdown()
+        w._update()
+        entries = w.monitor.entries
+
+        def pressures():
+            return [w.sensors.items[e].data(PRESSURE_ROLE) for e in entries]
+
+        for e in entries:
+            e.pending.clear()
+        w._update()
+        before = pressures()
+        entries[1].pending += [Sample(1, 100.0, 20.0, 5e4, 2.6e5),
+                               Sample(2, 101.0, 20.0, 5e4, 2.6e5)]
+        w._update()
+        self.assertEqual(pressures(),
+                         [before[0], '101.0000', before[2]])
+
+        # A gap leaves the last pressure; an out-of-range one is a dash.
+        entries[1].pending.append(Sample.gap(3))
+        entries[2].pending.append(Sample(3, math.nan, 20.0, 5e4, 2.6e5))
+        w._update()
+        self.assertEqual(pressures(),
+                         [before[0], '101.0000', '\N{EN DASH}'])
 
     def test_diagnostics_summary(self):
         w = self.make_window(nsensors=2, fake_support=True, history_secs=10,

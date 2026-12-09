@@ -11,7 +11,7 @@ from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
 from xtalx.tools.p_sensor.xtalx_monitor_app import model, tiers
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
     SHOW_ALL, SHOW_NONE, SHOW_SOME, History, Monitor, Sample, SensorEntry,
-    show_all_state, show_all_target)
+    latest_reading, show_all_state, show_all_target)
 
 
 # Sample quickly so the threaded tests don't take long.
@@ -156,6 +156,15 @@ class TestSensorEntry(unittest.TestCase):
     def test_latest_empty(self):
         self.assertIsNone(self.entry.latest())
         self.assertFalse(self.entry.connected)
+
+    def test_latest_reading(self):
+        a = Sample(1, 10.0, 20.0, 50000.0, 262000.0)
+        b = Sample(2, math.nan, 20.0, 50000.0, 262000.0)
+        self.assertIsNone(latest_reading([]))
+        self.assertIsNone(latest_reading([Sample.gap(1)]))
+        self.assertIs(latest_reading([a, b]), b)
+        # Gaps are passed over.
+        self.assertIs(latest_reading([a, Sample.gap(3)]), a)
 
 
 class ListRecorder:
