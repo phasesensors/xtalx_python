@@ -49,6 +49,8 @@ UPDATE_PERIOD_MS  = 50
 STATUS_PERIOD_MS  = 1000
 SAVE_POLL_MS      = 200
 ABOUT_ICON_SIZE   = 64
+# The fewest characters the sidebar's combo boxes show.
+COMBO_MIN_CHARS   = 8
 
 MINUTE = 60
 HOUR   = 60 * MINUTE
@@ -158,8 +160,12 @@ class MainWindow(QMainWindow):
         sl      = QVBoxLayout(sidebar)
         sl.setContentsMargins(6, 6, 0, 6)
         self.mode_combo = QComboBox()
-        self.mode_combo.addItem('Pressure and temperature', MODE_VALUES)
+        self.mode_combo.addItem('PSI and °C', MODE_VALUES)
         self.mode_combo.addItem('Frequencies', MODE_FREQS)
+        self.mode_combo.setItemData(0, 'Pressure and temperature',
+                                    Qt.ItemDataRole.ToolTipRole)
+        self.mode_combo.setItemData(1, 'Pressure and temperature '
+                                    'frequencies', Qt.ItemDataRole.ToolTipRole)
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
         self.follow_combo = self._span_combo(FOLLOW_SPANS, follow_secs)
         self.follow_combo.setToolTip('How much the plots show while they '
@@ -170,6 +176,12 @@ class MainWindow(QMainWindow):
         # macOS keeps form fields at their natural width otherwise.
         rows.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        # The combo boxes may narrow, eliding their text, so that the sensor
+        # list sets how narrow the sidebar can be.
+        P = QComboBox.SizeAdjustPolicy
+        for combo in (self.mode_combo, self.follow_combo):
+            combo.setSizeAdjustPolicy(P.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(COMBO_MIN_CHARS)
         rows.addRow('Show:', self.mode_combo)
         rows.addRow('Follow:', self.follow_combo)
         sl.addLayout(rows)

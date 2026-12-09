@@ -522,6 +522,19 @@ class SensorListPanel(QWidget):
                           max(self.list_width(n) for n in names)))
         return size
 
+    def minimumSizeHint(self):
+        '''
+        Wide enough to show the widest short name, or SHORT_DIGITS digits,
+        beside the widest pressure, so that the sidebar collapses before
+        any pressure would be hidden.
+        '''
+        size  = super().minimumSizeHint()
+        names = (['0' * SHORT_DIGITS] +
+                 [item.data(SHORT_NAME_ROLE) for item in self.items.values()])
+        size.setWidth(max(size.width(),
+                          max(self.list_width(n) for n in names)))
+        return size
+
     def showEvent(self, event):
         super().showEvent(event)
         self._align_header()
@@ -541,6 +554,7 @@ class SensorListPanel(QWidget):
         self.list.itemDelegate().full_width = max(
             (self.row_width(e.name) for e in self.items), default=0)
         self.list.viewport().update()
+        self.updateGeometry()
 
     def add_entry(self, entry):
         item = QListWidgetItem(swatch_icon(entry.color), entry.name)

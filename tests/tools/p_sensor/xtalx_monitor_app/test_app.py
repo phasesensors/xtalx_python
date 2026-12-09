@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest import mock
 
-from PySide6.QtCore import QEvent, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QSplitter
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
@@ -164,6 +164,23 @@ class TestMainWindow(unittest.TestCase):
         w = self.make_window(nsensors=2, fake_support=True)
         sizes = w.findChild(QSplitter).sizes()
         self.assertGreaterEqual(sizes[0], w.sensors.list_width(WIDEST_NAME))
+
+    def test_mode_combo(self):
+        w = self.make_window()
+        c = w.mode_combo
+        self.assertEqual([c.itemText(i) for i in range(c.count())],
+                         ['PSI and \N{DEGREE SIGN}C', 'Frequencies'])
+        self.assertEqual(c.itemData(0, Qt.ItemDataRole.ToolTipRole),
+                         'Pressure and temperature')
+
+    def test_sidebar_minimum_width(self):
+        # Set by the sensor list, not the combo boxes above it.
+        w       = self.make_window(nsensors=2, fake_support=True)
+        sidebar = w.findChild(QSplitter).widget(0)
+        m       = sidebar.layout().contentsMargins()
+        self.assertEqual(sidebar.minimumSizeHint().width(),
+                         w.sensors.minimumSizeHint().width() + m.left() +
+                         m.right())
 
     def test_pressures_reach_sensor_list(self):
         w = self.make_window(nsensors=3, fake_support=True)

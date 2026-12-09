@@ -446,6 +446,22 @@ class TestShortNamesShown(unittest.TestCase):
         self.panel.add_entry(self.entries[0])
         self.assertEqual(self.shown(w - 1), ['1', '516'])
 
+    def test_minimum_width(self):
+        # Room for the widest short name beside the widest pressure, or for
+        # 3 digits.
+        p = self.panel
+        self.assertEqual(p.minimumSizeHint().width(),
+                         max(p.list_width('516'), p.list_width('000')))
+        self.assertLess(p.minimumSizeHint().width(), p.sizeHint().width())
+        p.remove_entry(self.entries[0])
+        self.assertEqual(p.minimumSizeHint().width(), p.list_width('000'))
+
+        # A short name that has to stay whole widens it.
+        p.add_entry(Entry('XHTISS-2-1000001'))
+        p.add_entry(Entry('XTI-7-1000001'))
+        self.assertEqual(p.minimumSizeHint().width(),
+                         p.list_width('XHTISS-2-1000001'))
+
     def tooltips(self, width):
         '''
         Returns the rows' row_tooltip()s when width pixels wide.
