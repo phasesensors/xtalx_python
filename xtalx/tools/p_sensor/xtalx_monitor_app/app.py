@@ -145,11 +145,14 @@ class MainWindow(QMainWindow):
         # While recording, macOS mustn't sleep or nap the monitor.
         self.activity = activity.Activity('Recording sensor readings')
 
+        discard_secs = (settings.DEFAULT_DISCARD_SECS if qsettings is None
+                        else settings.load_discard_secs(qsettings))
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
                                      record_fakes=fake_support,
                                      history_limit=history_limit,
-                                     memory_limit=memory_limit)
+                                     memory_limit=memory_limit,
+                                     discard_secs=discard_secs)
         follow_secs  = self._load_follow_secs()
         self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns,
                                  follow_secs=follow_secs)

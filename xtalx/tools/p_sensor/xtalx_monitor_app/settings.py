@@ -2,10 +2,13 @@
 # All rights reserved.
 '''
 The monitor's saved settings: whether each recording destination is on,
-and the memory limit for the sensors' readings.  They are kept in a
+the memory limit for the sensors' readings, and how long to drop a
+sensor's readings for after it connects.  They are kept in a
 QSettings, which main() makes for the application (on macOS, a file in
 ~/Library/Preferences).
 '''
+import math
+
 from .recorder import LOCAL_PORT, REFLECTOR_PORT
 
 
@@ -41,6 +44,13 @@ DESTINATIONS = (LOCAL, REFLECTOR)
 # Memory sizes are in binary gigabytes, as Macs' RAM is.
 GB = 2**30
 
+# How long a sensor's readings are dropped for after it connects, while its
+# crystals start oscillating: by default, and at most, in seconds, set in
+# steps of DISCARD_STEP_SECS.
+DEFAULT_DISCARD_SECS = 3.0
+MAX_DISCARD_SECS     = 5.0
+DISCARD_STEP_SECS    = 0.1
+
 
 def load_enabled(qs, dest):
     '''
@@ -73,4 +83,33 @@ def save_memory_limit(qs, limit):
     QSettings qs.
     '''
     qs.setValue('memory/limit_bytes', int(limit))
+    qs.sync()
+
+
+def load_discard_secs(qs):
+    '''
+    Returns how long to drop a sensor's readings for after it connects, in
+    seconds, as saved in the QSettings qs, or DEFAULT_DISCARD_SECS if
+    nothing (or nothing valid) is saved.  It is kept between 0 and
+    MAX_DISCARD_SECS, in whole steps.
+    '''
+    try:
+        secs = float(qs.value('filtering/discard_secs',
+                              DEFAULT_DISCARD_SECS))
+    except (TypeError, ValueError):
+        return DEFAULT_DISCARD_SECS
+    if math.isnan(secs):
+        return DEFAULT_DISCARD_SECS
+    secs  = min(max(secs, 0.0), MAX_DISCARD_SECS)
+    steps = round(secs / DISCARD_STEP_SECS)
+    # Rounded again, so that 3 steps are 0.3 seconds, not 0.30000000000000004.
+    return round(steps * DISCARD_STEP_SECS, 6)
+
+
+def save_discard_secs(qs, secs):
+    '''
+    Saves how long to drop a sensor's readings for after it connects, in
+    seconds, in the QSettings qs.
+    '''
+    qs.setValue('filtering/discard_secs', float(secs))
     qs.sync()
