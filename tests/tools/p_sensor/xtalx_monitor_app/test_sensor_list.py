@@ -304,33 +304,52 @@ class TestPressure(unittest.TestCase):
     def test_row_width(self):
         # A row row_width() wide shows the name and pressure in full.
         e  = self.entries[0]
-        self.assertEqual(e.name, WIDEST_NAME)
         self.panel.set_pressure(e, 29999.9999)
         w = self.panel.row_width(e.name)
         self.assertEqual(self.layout(0, w)[:2], (e.name, WIDEST_PRESSURE))
         name, value, _ = self.layout(0, w - 1)
         self.assertNotEqual(name, e.name)
         self.assertEqual(value, WIDEST_PRESSURE)
+        # The widest name expected is wider than a real one.
+        self.assertGreater(self.panel.row_width(WIDEST_NAME), w)
 
     def test_list_width(self):
-        # The list's frame, and a scroll bar unless it overlays the rows.
-        lw    = self.panel.list
-        style = lw.style()
-        extra = 2 * lw.frameWidth()
-        if not style.styleHint(QStyle.StyleHint.SH_ScrollBar_Transient,
-                               None, lw):
-            extra += style.pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent,
-                                       None, lw)
-        w = self.panel.list_width(WIDEST_NAME)
-        self.assertEqual(w, self.panel.row_width(WIDEST_NAME) + extra)
+        # The list's frame, and no room for a scroll bar while there is
+        # none.
+        lw = self.panel.list
+        w  = self.panel.list_width(WIDEST_NAME)
+        self.assertEqual(w, self.panel.row_width(WIDEST_NAME) +
+                         2 * lw.frameWidth())
 
-        # The panel asks for that, or more for a longer name listed.
-        self.assertGreaterEqual(self.panel.sizeHint().width(), w)
+        # The panel asks for exactly that, or more for a longer name.
+        self.assertEqual(self.panel.sizeHint().width(), w)
         longer = Entry(WIDEST_NAME + '-LONGER')
         self.panel.add_entry(longer)
-        self.assertGreaterEqual(self.panel.sizeHint().width(),
-                                self.panel.list_width(longer.name))
+        self.assertEqual(self.panel.sizeHint().width(),
+                         self.panel.list_width(longer.name))
         self.assertGreater(self.panel.list_width(longer.name), w)
+
+    def test_list_width_scroll_bar(self):
+        # Room for a scroll bar while there is one, unless it overlays the
+        # rows.
+        lw    = self.panel.list
+        style = lw.style()
+        w     = self.panel.list_width(WIDEST_NAME)
+        for i in range(30):
+            self.panel.add_entry(Entry('FAKE-%d' % i))
+        self.panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        self.panel.resize(300, 150)
+        self.panel.show()
+        self.addCleanup(self.panel.close)
+        self.app.processEvents()
+        self.assertTrue(lw.verticalScrollBar().isVisible())
+        if style.styleHint(QStyle.StyleHint.SH_ScrollBar_Transient, None,
+                           lw):
+            extra = 0
+        else:
+            extra = style.pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent,
+                                      None, lw)
+        self.assertEqual(self.panel.list_width(WIDEST_NAME), w + extra)
 
     def render(self):
         img = QImage(self.panel.size(), QImage.Format.Format_ARGB32)

@@ -9,15 +9,15 @@ import unittest
 from unittest import mock
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QSplitter
+from PySide6.QtWidgets import QApplication, QComboBox, QSplitter
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
 from xtalx.tools.p_sensor.xtalx_monitor_app import make_app
 from xtalx.tools.p_sensor.xtalx_monitor_app import settings
 from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
-    APP_NAME, BUNDLE_ID, GB, MainWindow, default_memory_limit,
-    default_memory_text, memory_limit_bytes, open_settings, parse_args,
-    wait_for_recorders)
+    APP_NAME, BUNDLE_ID, COMBO_MIN_CHARS, GB, MainWindow,
+    default_memory_limit, default_memory_text, memory_limit_bytes,
+    open_settings, parse_args, wait_for_recorders)
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
     HISTORY_RATE_HZ, Sample)
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
@@ -160,10 +160,14 @@ class TestMainWindow(unittest.TestCase):
                 self.assertEqual(s.npoints(), len(e.history))
 
     def test_sidebar_width(self):
-        # Wide enough for the longest name beside the widest pressure.
-        w = self.make_window(nsensors=2, fake_support=True)
-        sizes = w.findChild(QSplitter).sizes()
-        self.assertGreaterEqual(sizes[0], w.sensors.list_width(WIDEST_NAME))
+        # Exactly wide enough for the longest name beside the widest
+        # pressure.
+        w       = self.make_window(nsensors=2, fake_support=True)
+        sidebar = w.findChild(QSplitter).widget(0)
+        m       = sidebar.layout().contentsMargins()
+        self.assertEqual(w.findChild(QSplitter).sizes()[0],
+                         w.sensors.list_width(WIDEST_NAME) + m.left() +
+                         m.right())
 
     def test_mode_combo(self):
         w = self.make_window()
@@ -174,13 +178,19 @@ class TestMainWindow(unittest.TestCase):
                          'Pressure and temperature')
 
     def test_sidebar_minimum_width(self):
-        # Set by the sensor list, not the combo boxes above it.
+        # Never narrower than the sensor list needs, and the combo boxes
+        # may narrow to COMBO_MIN_CHARS, whatever their choices.
         w       = self.make_window(nsensors=2, fake_support=True)
         sidebar = w.findChild(QSplitter).widget(0)
         m       = sidebar.layout().contentsMargins()
-        self.assertEqual(sidebar.minimumSizeHint().width(),
-                         w.sensors.minimumSizeHint().width() + m.left() +
-                         m.right())
+        self.assertGreaterEqual(sidebar.minimumSizeHint().width(),
+                                w.sensors.minimumSizeHint().width() +
+                                m.left() + m.right())
+        P = QComboBox.SizeAdjustPolicy
+        for combo in (w.mode_combo, w.follow_combo):
+            self.assertEqual(combo.sizeAdjustPolicy(),
+                             P.AdjustToMinimumContentsLengthWithIcon)
+            self.assertEqual(combo.minimumContentsLength(), COMBO_MIN_CHARS)
 
     def test_pressures_reach_sensor_list(self):
         w = self.make_window(nsensors=3, fake_support=True)

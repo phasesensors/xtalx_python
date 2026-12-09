@@ -31,8 +31,9 @@ SHORT_NAME_ROLE   = Qt.ItemDataRole.UserRole + 3
 # The least space between a row's name and its pressure, in pixels.
 PRESSURE_GAP = 12
 
-# The longest sensor name expected, an XHTISS's serial number.
-WIDEST_NAME = 'XHTISS-2-1000516'
+# The longest sensor name expected: an XHTISS's serial number, with wide
+# digits (a 1 is narrower).
+WIDEST_NAME = 'XHTISS-2-1000556'
 
 # How many of the low-order digits of a sensor's number its short name
 # keeps, at least.
@@ -485,6 +486,8 @@ class SensorListPanel(QWidget):
         if (obj is self.list.viewport() and
                 event.type() == QEvent.Type.Resize):
             self._align_header()
+            # The least width depends on whether there's a scroll bar.
+            self.updateGeometry()
         return super().eventFilter(obj, event)
 
     def row_width(self, name, pressure=WIDEST_PRESSURE):
@@ -500,26 +503,26 @@ class SensorListPanel(QWidget):
     def list_width(self, name, pressure=WIDEST_PRESSURE):
         '''
         Returns the width the list needs to show a row's name and pressure
-        in full, with its frame and, unless scroll bars overlay the
-        contents, room for one.
+        in full, with its frame and, while it has a vertical scroll bar
+        that doesn't overlay the rows, room for that.
         '''
         width = self.row_width(name, pressure) + 2 * self.list.frameWidth()
         style = self.list.style()
-        if not style.styleHint(QStyle.StyleHint.SH_ScrollBar_Transient,
-                               None, self.list):
+        if (self.list.verticalScrollBar().isVisible() and
+                not style.styleHint(QStyle.StyleHint.SH_ScrollBar_Transient,
+                                    None, self.list)):
             width += style.pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent,
                                        None, self.list)
         return width
 
     def sizeHint(self):
         '''
-        Wide enough to show the longest name expected, or any longer one
-        listed, beside the widest pressure.
+        Exactly wide enough to show the longest name expected, or any
+        longer one listed, beside the widest pressure.
         '''
         size  = super().sizeHint()
         names = [WIDEST_NAME] + [e.name for e in self.items]
-        size.setWidth(max(size.width(),
-                          max(self.list_width(n) for n in names)))
+        size.setWidth(max(self.list_width(n) for n in names))
         return size
 
     def minimumSizeHint(self):
