@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
                                QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QStyle, QStyledItemDelegate,
                                QStyleOptionButton, QStyleOptionViewItem,
-                               QToolButton, QVBoxLayout, QWidget)
+                               QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from . import model
 
@@ -192,6 +192,7 @@ class QuickCheckDelegate(QStyledItemDelegate):
     instead.  It is the width the widest name needs beside the widest
     pressure, so that every row switches at once, whatever its name and
     pressure, and names don't switch back and forth as pressures change.
+    A row whose name is short or elided gives it in full as its tooltip.
     '''
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -259,6 +260,30 @@ class QuickCheckDelegate(QStyledItemDelegate):
         name = option.fontMetrics.elidedText(name, Qt.TextElideMode.ElideRight,
                                              max(room, 0))
         return name, value, rect
+
+    def row_tooltip(self, option):
+        '''
+        Returns the tooltip for a row whose style option, option, has been
+        initialised by initStyleOption(), if it shows its name short or
+        elided: the name in full, above the row's own tooltip if it has
+        one.  Returns None if the row shows its name in full.
+        '''
+        index = option.index
+        name  = index.data(Qt.ItemDataRole.DisplayRole) or ''
+        if self.row_layout(option)[0] == name:
+            return None
+        tip = index.data(Qt.ItemDataRole.ToolTipRole)
+        return '%s\n%s' % (name, tip) if tip else name
+
+    def helpEvent(self, event, view, option, index):
+        if event.type() == QEvent.Type.ToolTip:
+            opt = QStyleOptionViewItem(option)
+            self.initStyleOption(opt, index)
+            tip = self.row_tooltip(opt)
+            if tip is not None:
+                QToolTip.showText(event.globalPos(), tip, view)
+                return True
+        return super().helpEvent(event, view, option, index)
 
     def sizeHint(self, option, index):
         # Names are elided to fit, so rows never need a horizontal scroll.

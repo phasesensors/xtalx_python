@@ -2,12 +2,14 @@
 # All rights reserved.
 import math
 import unittest
+from unittest import mock
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import (QColor, QFont, QFontMetrics, QImage, QMouseEvent,
-                           QPalette)
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QHelpEvent, QImage,
+                           QMouseEvent, QPalette)
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
+from xtalx.tools.p_sensor.xtalx_monitor_app import sensor_list
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     DISCONNECTED_ROLE, LIGHT_HIGHLIGHT, PRESSURE_GAP, PRESSURE_ROLE,
     SHORT_NAME_ROLE, WIDEST_NAME, WIDEST_PRESSURE, SensorListPanel, blend,
@@ -443,3 +445,43 @@ class TestShortNamesShown(unittest.TestCase):
         self.assertEqual(self.shown(w - 1), ['FAKE-1'])
         self.panel.add_entry(self.entries[0])
         self.assertEqual(self.shown(w - 1), ['1', '516'])
+
+    def tooltips(self, width):
+        '''
+        Returns the rows' row_tooltip()s when width pixels wide.
+        '''
+        lw  = self.panel.list
+        tips = []
+        for row in range(lw.count()):
+            opt = QStyleOptionViewItem()
+            lw.initViewItemOption(opt)
+            idx      = lw.model().index(row, 0)
+            opt.rect = QRect(0, 0, width, lw.visualRect(idx).height())
+            lw.itemDelegate().initStyleOption(opt, idx)
+            tips.append(lw.itemDelegate().row_tooltip(opt))
+        return tips
+
+    def test_tooltips(self):
+        # The name in full, when it isn't shown so.
+        w = self.panel.row_width('XHTISS-2-1000516')
+        self.assertEqual(self.tooltips(w), [None, None])
+        self.assertEqual(self.tooltips(w - 1), ['XHTISS-2-1000516', 'FAKE-1'])
+
+        # Above a departed sensor's error.
+        self.entries[0].error = 'Sensor broke'
+        self.panel.set_connected(self.entries[0], False)
+        self.assertEqual(self.tooltips(w - 1)[0],
+                         'XHTISS-2-1000516\nDeparted: Sensor broke')
+        self.assertEqual(self.tooltips(w)[0], None)
+
+    def test_help_event(self):
+        lw  = self.panel.list
+        idx = lw.model().index(0, 0)
+        opt = QStyleOptionViewItem()
+        lw.initViewItemOption(opt)
+        opt.rect = QRect(0, 0, self.panel.row_width('516'),
+                         lw.visualRect(idx).height())
+        event = QHelpEvent(QEvent.Type.ToolTip, QPoint(5, 5), QPoint(50, 50))
+        with mock.patch.object(sensor_list.QToolTip, 'showText') as show:
+            self.assertTrue(lw.itemDelegate().helpEvent(event, lw, opt, idx))
+        show.assert_called_once_with(QPoint(50, 50), 'XHTISS-2-1000516', lw)
