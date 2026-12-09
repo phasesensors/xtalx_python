@@ -180,7 +180,9 @@ class MainWindow(QMainWindow):
         splitter.addWidget(sidebar)
         splitter.addWidget(self.plots.widget)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([240, 1060])
+        # Wide enough for the sensor list's names and pressures.
+        sidebar_width = sidebar.sizeHint().width()
+        splitter.setSizes([sidebar_width, self.width() - sidebar_width])
 
         central = QWidget()
         cl      = QVBoxLayout(central)

@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from PySide6.QtCore import QEvent, QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QSplitter
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
 from xtalx.tools.p_sensor.xtalx_monitor_app import make_app
@@ -20,7 +20,8 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
     wait_for_recorders)
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
     HISTORY_RATE_HZ, Sample)
-from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import PRESSURE_ROLE
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
+    PRESSURE_ROLE, WIDEST_NAME)
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import MSAA
 
 from .qt_app import get_app
@@ -157,6 +158,12 @@ class TestMainWindow(unittest.TestCase):
             self.assertEqual(len(e.history), 10 * HISTORY_RATE_HZ)
             for s in w.plots.series[e].values():
                 self.assertEqual(s.npoints(), len(e.history))
+
+    def test_sidebar_width(self):
+        # Wide enough for the longest name beside the widest pressure.
+        w = self.make_window(nsensors=2, fake_support=True)
+        sizes = w.findChild(QSplitter).sizes()
+        self.assertGreaterEqual(sizes[0], w.sensors.list_width(WIDEST_NAME))
 
     def test_pressures_reach_sensor_list(self):
         w = self.make_window(nsensors=3, fake_support=True)

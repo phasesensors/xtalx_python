@@ -10,8 +10,8 @@ from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     DISCONNECTED_ROLE, LIGHT_HIGHLIGHT, PRESSURE_GAP, PRESSURE_ROLE,
-    WIDEST_PRESSURE, SensorListPanel, blend, format_pressure, pressure_font,
-    text_width)
+    WIDEST_NAME, WIDEST_PRESSURE, SensorListPanel, blend, format_pressure,
+    pressure_font, text_width)
 
 from .qt_app import get_app
 
@@ -294,6 +294,37 @@ class TestPressure(unittest.TestCase):
         # With no pressure, the name has the row.
         name, value, rect = self.layout(1, 600)
         self.assertEqual((name, value), (self.entries[1].name, None))
+
+    def test_row_width(self):
+        # A row row_width() wide shows the name and pressure in full.
+        e  = self.entries[0]
+        self.assertEqual(e.name, WIDEST_NAME)
+        self.panel.set_pressure(e, 29999.9999)
+        w = self.panel.row_width(e.name)
+        self.assertEqual(self.layout(0, w)[:2], (e.name, WIDEST_PRESSURE))
+        name, value, _ = self.layout(0, w - 1)
+        self.assertNotEqual(name, e.name)
+        self.assertEqual(value, WIDEST_PRESSURE)
+
+    def test_list_width(self):
+        # The list's frame, and a scroll bar unless it overlays the rows.
+        lw    = self.panel.list
+        style = lw.style()
+        extra = 2 * lw.frameWidth()
+        if not style.styleHint(QStyle.StyleHint.SH_ScrollBar_Transient,
+                               None, lw):
+            extra += style.pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent,
+                                       None, lw)
+        w = self.panel.list_width(WIDEST_NAME)
+        self.assertEqual(w, self.panel.row_width(WIDEST_NAME) + extra)
+
+        # The panel asks for that, or more for a longer name listed.
+        self.assertGreaterEqual(self.panel.sizeHint().width(), w)
+        longer = Entry(WIDEST_NAME + '-LONGER')
+        self.panel.add_entry(longer)
+        self.assertGreaterEqual(self.panel.sizeHint().width(),
+                                self.panel.list_width(longer.name))
+        self.assertGreater(self.panel.list_width(longer.name), w)
 
     def render(self):
         img = QImage(self.panel.size(), QImage.Format.Format_ARGB32)

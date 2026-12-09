@@ -27,6 +27,9 @@ PRESSURE_ROLE     = Qt.ItemDataRole.UserRole + 2
 # The least space between a row's name and its pressure, in pixels.
 PRESSURE_GAP = 12
 
+# The longest sensor name expected, an XHTISS's serial number.
+WIDEST_NAME = 'XHTISS-2-1000516'
+
 # How much of the highlight colour a selected disconnected sensor's row
 # gets, blended into the list's background.
 LIGHT_HIGHLIGHT = 0.3
@@ -400,6 +403,41 @@ class SensorListPanel(QWidget):
                 event.type() == QEvent.Type.Resize):
             self._align_header()
         return super().eventFilter(obj, event)
+
+    def row_width(self, name, pressure=WIDEST_PRESSURE):
+        '''
+        Returns the width a row needs to show name and pressure in full.
+        '''
+        opt  = self._row_option()
+        text = self.list.itemDelegate().text_rect(opt)
+        return (opt.rect.width() - text.width() +
+                text_width(opt.font, name) + PRESSURE_GAP +
+                text_width(pressure_font(opt.font), pressure))
+
+    def list_width(self, name, pressure=WIDEST_PRESSURE):
+        '''
+        Returns the width the list needs to show a row's name and pressure
+        in full, with its frame and, unless scroll bars overlay the
+        contents, room for one.
+        '''
+        width = self.row_width(name, pressure) + 2 * self.list.frameWidth()
+        style = self.list.style()
+        if not style.styleHint(QStyle.StyleHint.SH_ScrollBar_Transient,
+                               None, self.list):
+            width += style.pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent,
+                                       None, self.list)
+        return width
+
+    def sizeHint(self):
+        '''
+        Wide enough to show the longest name expected, or any longer one
+        listed, beside the widest pressure.
+        '''
+        size  = super().sizeHint()
+        names = [WIDEST_NAME] + [e.name for e in self.items]
+        size.setWidth(max(size.width(),
+                          max(self.list_width(n) for n in names)))
+        return size
 
     def showEvent(self, event):
         super().showEvent(event)
