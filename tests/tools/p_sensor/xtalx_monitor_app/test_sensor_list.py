@@ -10,8 +10,8 @@ from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     DISCONNECTED_ROLE, LIGHT_HIGHLIGHT, PRESSURE_GAP, PRESSURE_ROLE,
-    WIDEST_NAME, WIDEST_PRESSURE, SensorListPanel, blend, format_pressure,
-    pressure_font, text_width)
+    SHORT_NAME_ROLE, WIDEST_NAME, WIDEST_PRESSURE, SensorListPanel, blend,
+    format_pressure, pressure_font, short_names, text_width)
 
 from .qt_app import get_app
 
@@ -275,11 +275,15 @@ class TestPressure(unittest.TestCase):
         self.assertEqual((name, value), (e.name, WIDEST_PRESSURE))
         self.assertGreater(rect.width(), nw + PRESSURE_GAP + vw)
 
-        # Narrower: the name is elided first, and fits beside the pressure.
+        # Narrower: the short name, then the short name elided, beside the
+        # pressure.
         w = 600 - (rect.width() - nw - PRESSURE_GAP - vw) - 10
         name, value, rect = self.layout(0, w)
-        self.assertEqual(value, WIDEST_PRESSURE)
-        self.assertTrue(name.endswith('\N{HORIZONTAL ELLIPSIS}'))
+        self.assertEqual((name, value), ('516', WIDEST_PRESSURE))
+        elided = '5\N{HORIZONTAL ELLIPSIS}'
+        w -= rect.width() - vw - PRESSURE_GAP - text_width(font, elided)
+        name, value, rect = self.layout(0, w)
+        self.assertEqual((name, value), (elided, WIDEST_PRESSURE))
         self.assertLessEqual(fm.horizontalAdvance(name) + PRESSURE_GAP + vw,
                              rect.width())
 
@@ -343,3 +347,99 @@ class TestPressure(unittest.TestCase):
             img = self.render()
             self.assertNotEqual(img, blank)
             blank = img
+
+
+class TestShortNames(unittest.TestCase):
+    def test_low_order_digits(self):
+        self.assertEqual(
+            short_names(['XHTISS-2-1000516', 'XHTISS-2-1000517',
+                         'XTI-7-1000035', 'FAKE-3', 'FAKE-12', 'FAKE-1234']),
+            {'XHTISS-2-1000516': '516', 'XHTISS-2-1000517': '517',
+             'XTI-7-1000035': '035', 'FAKE-3': '3', 'FAKE-12': '12',
+             'FAKE-1234': '234'})
+
+    def test_no_number(self):
+        self.assertEqual(short_names(['SENSOR', 'S-1-A']),
+                         {'SENSOR': 'SENSOR', 'S-1-A': 'S-1-A'})
+        self.assertEqual(short_names([]), {})
+
+    def test_clashes(self):
+        # More digits until they differ...
+        self.assertEqual(
+            short_names(['XHTISS-2-1000516', 'XHTISS-2-1001516',
+                         'XHTISS-2-1000517']),
+            {'XHTISS-2-1000516': '0516', 'XHTISS-2-1001516': '1516',
+             'XHTISS-2-1000517': '517'})
+        # ... or the whole name, if the whole numbers are the same.
+        self.assertEqual(
+            short_names(['XHTISS-2-1000516', 'XTI-7-1000516', 'FAKE-516']),
+            {'XHTISS-2-1000516': 'XHTISS-2-1000516',
+             'XTI-7-1000516': 'XTI-7-1000516', 'FAKE-516': 'FAKE-516'})
+        self.assertEqual(short_names(['FAKE-516', 'XHTISS-2-1000516']),
+                         {'FAKE-516': 'FAKE-516', 'XHTISS-2-1000516': '0516'})
+        # Sensors of different kinds can have the same name.
+        self.assertEqual(short_names(['X-1000516', 'X-1000516', 'FAKE-1']),
+                         {'X-1000516': 'X-1000516', 'FAKE-1': '1'})
+
+
+class TestShortNamesShown(unittest.TestCase):
+    def setUp(self):
+        self.app   = get_app()
+        self.panel = SensorListPanel()
+        self.panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        self.addCleanup(self.panel.deleteLater)
+        self.addCleanup(self.panel.close)
+        self.entries = [Entry('XHTISS-2-1000516'), Entry('FAKE-1')]
+        for e in self.entries:
+            self.panel.add_entry(e)
+            self.panel.set_pressure(e, 14.69594)
+
+    def shown(self, width):
+        '''
+        Returns the names the rows show when width pixels wide.
+        '''
+        lw = self.panel.list
+        self.panel.resize(width + 2 * lw.frameWidth(), 300)
+        self.panel.show()
+        self.app.processEvents()
+        self.assertEqual(lw.viewport().width(), width)
+        names = []
+        for row in range(lw.count()):
+            opt = QStyleOptionViewItem()
+            lw.initViewItemOption(opt)
+            idx      = lw.model().index(row, 0)
+            opt.rect = lw.visualRect(idx)
+            lw.itemDelegate().initStyleOption(opt, idx)
+            names.append(lw.itemDelegate().row_layout(opt)[0])
+        return names
+
+    def test_roles(self):
+        self.assertEqual([self.panel.list.item(r).data(SHORT_NAME_ROLE)
+                          for r in (0, 1)], ['516', '1'])
+        # Short names change as sensors come and go.
+        other = Entry('XHTISS-2-1001516')
+        self.panel.add_entry(other)
+        self.assertEqual([self.panel.list.item(r).data(SHORT_NAME_ROLE)
+                          for r in (0, 1, 2)], ['0516', '1', '1516'])
+        self.panel.remove_entry(other)
+        self.assertEqual(self.panel.list.item(0).data(SHORT_NAME_ROLE),
+                         '516')
+
+    def test_narrowing(self):
+        # Every name in full while the widest fits beside the widest
+        # pressure, whatever the pressures are...
+        w = self.panel.row_width('XHTISS-2-1000516')
+        self.assertEqual(self.shown(w), ['XHTISS-2-1000516', 'FAKE-1'])
+        # ... then every name short, even those that would fit.
+        self.assertEqual(self.shown(w - 1), ['516', '1'])
+        # Short names are elided only once they don't fit either.
+        ws = self.panel.row_width('516', '14.6959')
+        self.assertEqual(self.shown(ws), ['516', '1'])
+        self.assertNotEqual(self.shown(ws - 1)[0], '516')
+        self.assertEqual(self.shown(w), ['XHTISS-2-1000516', 'FAKE-1'])
+
+        # A sensor added or removed can change it.
+        self.panel.remove_entry(self.entries[0])
+        self.assertEqual(self.shown(w - 1), ['FAKE-1'])
+        self.panel.add_entry(self.entries[0])
+        self.assertEqual(self.shown(w - 1), ['1', '516'])

@@ -3,9 +3,12 @@
 '''
 The sidebar's list of sensors, with a "show all" checkbox above it that
 stays in view and '+'/'-' buttons below it.  Each row shows the sensor's
-latest pressure on its right, under the header's "PSI".
+latest pressure on its right, under the header's "PSI".  When the list is
+too narrow for the names beside the pressures, it shows short names
+instead (see short_names()).
 '''
 import math
+import re
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QIcon,
@@ -23,12 +26,17 @@ SWATCH_SIZE       = 12
 ENTRY_ROLE        = Qt.ItemDataRole.UserRole
 DISCONNECTED_ROLE = Qt.ItemDataRole.UserRole + 1
 PRESSURE_ROLE     = Qt.ItemDataRole.UserRole + 2
+SHORT_NAME_ROLE   = Qt.ItemDataRole.UserRole + 3
 
 # The least space between a row's name and its pressure, in pixels.
 PRESSURE_GAP = 12
 
 # The longest sensor name expected, an XHTISS's serial number.
 WIDEST_NAME = 'XHTISS-2-1000516'
+
+# How many of the low-order digits of a sensor's number its short name
+# keeps, at least.
+SHORT_DIGITS = 3
 
 # How much of the highlight colour a selected disconnected sensor's row
 # gets, blended into the list's background.
@@ -48,6 +56,45 @@ def blend(a, b, f):
     '''
     return QColor.fromRgbF(*(a.getRgbF()[i] * f + b.getRgbF()[i] * (1 - f)
                              for i in range(3)))
+
+
+def short_names(names):
+    '''
+    Returns a dict giving each of names, the sensors' names, a short form:
+    the last SHORT_DIGITS digits of the number it ends with (the whole
+    number if it is shorter), as users call sensors by their low-order
+    digits.  "XHTISS-2-1000516" becomes "516", "XTI-7-1000035" "035" and
+    "FAKE-3" "3".  Short names that would be the same get more digits until
+    they differ, and a name that doesn't end in a number, or whose whole
+    number is the same as another's, stays whole.  (Sensors of different
+    kinds may have the same name.)
+    '''
+    numbers = {}
+    digits  = {}
+    for name in names:
+        m = re.search(r'\d+$', name)
+        if m:
+            numbers[name] = m.group()
+            digits[name]  = min(SHORT_DIGITS, len(m.group()))
+
+    def short(name):
+        if name not in digits:
+            return name
+        return numbers[name][-digits[name]:]
+
+    while True:
+        groups = {}
+        for name in names:
+            groups.setdefault(short(name), []).append(name)
+        clashes = {n for g in groups.values() if len(g) > 1 for n in g
+                   if n in digits}
+        if not clashes:
+            return {name: short(name) for name in names}
+        for name in clashes:
+            if digits[name] < len(numbers[name]):
+                digits[name] += 1
+            else:
+                del digits[name]
 
 
 def format_pressure(psi):
@@ -140,7 +187,16 @@ class QuickCheckDelegate(QStyledItemDelegate):
     in the colour of its name.  The name is elided to leave room for it;
     only once the name has no room left does the pressure go too, as it
     is what the user is reading.
+
+    Rows narrower than full_width show their short names (SHORT_NAME_ROLE)
+    instead.  It is the width the widest name needs beside the widest
+    pressure, so that every row switches at once, whatever its name and
+    pressure, and names don't switch back and forth as pressures change.
     '''
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.full_width = 0
+
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
         if not index.data(DISCONNECTED_ROLE):
@@ -186,7 +242,9 @@ class QuickCheckDelegate(QStyledItemDelegate):
         or None if there is no room for it (or no pressure).
         '''
         index  = option.index
-        name   = index.data(Qt.ItemDataRole.DisplayRole) or ''
+        short  = option.rect.width() < self.full_width
+        name   = index.data(SHORT_NAME_ROLE if short else
+                            Qt.ItemDataRole.DisplayRole) or ''
         value  = index.data(PRESSURE_ROLE)
         rect   = self.text_rect(option)
         room   = rect.width()
@@ -447,6 +505,18 @@ class SensorListPanel(QWidget):
         super().resizeEvent(event)
         self._align_header()
 
+    def _update_names(self):
+        '''
+        Gives every row its short name, which depends on the others', and
+        sets the width below which rows show them.
+        '''
+        shorts = short_names([e.name for e in self.items])
+        for entry, item in self.items.items():
+            item.setData(SHORT_NAME_ROLE, shorts[entry.name])
+        self.list.itemDelegate().full_width = max(
+            (self.row_width(e.name) for e in self.items), default=0)
+        self.list.viewport().update()
+
     def add_entry(self, entry):
         item = QListWidgetItem(swatch_icon(entry.color), entry.name)
         item.setFlags(Qt.ItemFlag.ItemIsEnabled |
@@ -459,12 +529,14 @@ class SensorListPanel(QWidget):
         self.items[entry] = item
         self.list.addItem(item)
         self.set_connected(entry, entry.connected)
+        self._update_names()
         self._update_show_all()
         self._align_header()
 
     def remove_entry(self, entry):
         item = self.items.pop(entry)
         self.list.takeItem(self.list.row(item))
+        self._update_names()
         self._update_show_all()
 
     def set_connected(self, entry, connected):
