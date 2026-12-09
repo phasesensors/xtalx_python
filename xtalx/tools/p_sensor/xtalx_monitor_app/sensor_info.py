@@ -7,9 +7,9 @@ read through, its firmware's version and git SHA-1, and its calibration
 report's ID.
 '''
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import (QGroupBox, QLabel, QSizePolicy, QToolTip,
-                               QVBoxLayout)
+from PySide6.QtGui import QAction, QPainter
+from PySide6.QtWidgets import (QApplication, QGroupBox, QLabel, QSizePolicy,
+                               QToolTip, QVBoxLayout)
 
 
 # Shown for a value the sensor doesn't give.
@@ -97,6 +97,7 @@ class SensorInfoPanel(QGroupBox):
     line, each elided to fit the sidebar, with a gap after the name and
     "via" lines.  It is always as high as it is with a "via" line, so
     that the sensor list above it doesn't move as the selection changes.
+    Its context menu copies the details in full, for pasting into a report.
     '''
     def __init__(self, parent=None):
         super().__init__('Sensor', parent)
@@ -118,6 +119,12 @@ class SensorInfoPanel(QGroupBox):
         layout.addStretch(1)
         self.setSizePolicy(QSizePolicy.Policy.Preferred,
                            QSizePolicy.Policy.Fixed)
+
+        self.copy_action = QAction('Copy Sensor Details', self)
+        self.copy_action.triggered.connect(self.copy)
+        self.addAction(self.copy_action)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        self.details = ''
         self.set_entry(None)
 
     def set_entry(self, entry):
@@ -129,6 +136,9 @@ class SensorInfoPanel(QGroupBox):
             texts = (NO_SENSOR, None, '', '')
         else:
             texts = info_texts(entry)
+        self.details = ('' if entry is None else
+                        '\n'.join(t for t in texts if t is not None))
+        self.copy_action.setEnabled(entry is not None)
         for label, text in zip(self.labels, texts):
             label.setVisible(text is not None)
             label.setText(text or '')
@@ -149,3 +159,9 @@ class SensorInfoPanel(QGroupBox):
 
     def minimumSizeHint(self):
         return self._with_via(super().minimumSizeHint())
+
+    def copy(self):
+        '''
+        Puts the details, one per line and not elided, on the clipboard.
+        '''
+        QApplication.clipboard().setText(self.details)

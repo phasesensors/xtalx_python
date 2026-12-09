@@ -104,6 +104,27 @@ class TestSensorInfoPanel(unittest.TestCase):
             self.assertLess(p.calibration.geometry().top() -
                             p.firmware.geometry().bottom() - 1, GAP)
 
+    def test_copy(self):
+        # Every line shown, in full.
+        self.assertFalse(self.panel.copy_action.isEnabled())
+        self.panel.set_entry(xhtiss_entry())
+        self.assertTrue(self.panel.copy_action.isEnabled())
+        self.assertIn(self.panel.copy_action, self.panel.actions())
+        clipboard = mock.Mock()
+        with mock.patch.object(sensor_info.QApplication, 'clipboard',
+                               return_value=clipboard):
+            self.panel.copy_action.trigger()
+        clipboard.setText.assert_called_once_with(
+            'XHTISS-2-1000516\nvia XSPI-2-3020026\n0.9.5 (%s)\n'
+            'Calibration ID 1536' % SHA1)
+
+        self.panel.set_entry(xti_entry())
+        self.assertEqual(self.panel.details,
+                         'XTI-7-1000035\n1.1.3 (9a8b7c6)\n'
+                         'Calibration ID \N{EN DASH}')
+        self.panel.set_entry(None)
+        self.assertFalse(self.panel.copy_action.isEnabled())
+
     def test_same_height(self):
         # As high as with a "via" line, whatever is shown.
         self.panel.set_entry(xhtiss_entry())
