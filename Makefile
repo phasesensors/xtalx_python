@@ -1,10 +1,13 @@
 # Copyright (c) 2021-2024 by Phase Advanced Sensor Systems Corp.
 MODULE      := xtalx
-MODULE_VERS := 1.5.3
+MODULE_VERS := 1.5.4
 MODULE_DEPS :=
 MODULES := \
 	setup.cfg \
 	setup.py \
+	xtalx/*.py \
+	xtalx/daemons/*.py \
+	xtalx/macos/*.py \
 	xtalx/p_sensor/*.py \
 	xtalx/t_sensor/*.py \
 	xtalx/z_sensor/*.py \
@@ -16,18 +19,22 @@ MODULES := \
 	xtalx/tools/influxdb/*.py \
 	xtalx/tools/iter/*.py \
 	xtalx/tools/math/*.py \
+	xtalx/tools/memory/*.py \
 	xtalx/tools/modbus/*.py \
 	xtalx/tools/modbus_adapter/*.py \
 	xtalx/tools/p_sensor/*.py \
+	xtalx/tools/p_sensor/xtalx_monitor_app/*.py \
+	xtalx/tools/p_sensor/xtalx_monitor_app/resources/*.png \
 	xtalx/tools/serial/*.py \
+	xtalx/tools/simulation/*.py \
 	xtalx/tools/spi_adapter/*.py \
 	xtalx/tools/t_sensor/*.py \
 	xtalx/tools/usb/*.py \
 	xtalx/tools/z_sensor/*.py
 PYTHON := python3
 
-FLAKE_MODULES := xtalx
-LINT_MODULES  := xtalx
+FLAKE_MODULES := xtalx tests
+LINT_MODULES  := xtalx tests
 WHEEL_PATH    := dist/$(MODULE)-$(MODULE_VERS)-py3-none-any.whl
 TGZ_PATH      := dist/$(MODULE)-$(MODULE_VERS).tar.gz
 
@@ -41,7 +48,7 @@ clean:
 	find . -name __pycache__ | xargs rm -r 2>/dev/null || true
 
 .PHONY: test
-test: flake8 lint
+test: flake8 lint unittest
 
 .PHONY: flake8
 flake8:
@@ -50,6 +57,10 @@ flake8:
 .PHONY: lint
 lint:
 	pylint -j2 $(LINT_MODULES)
+
+.PHONY: unittest
+unittest:
+	$(PYTHON) -m unittest discover -s tests -t .
 
 .PHONY: install
 install: $(WHEEL_PATH) | uninstall

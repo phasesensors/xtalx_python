@@ -11,18 +11,90 @@ from .xti import Measurement
 from .cal_page import CalPage
 
 
+class XHTISSProber:
+    def __init__(self, bus):
+        self.bus = bus
+        self.dead_fw_attempts = 0
+
+    def probe(self):
+        '''
+        Probes the specified bus to see if there might be an XHTISS sensor
+        connected there.  If a sensor is connected, an appropriate XHTISS comms
+        object will be returned.  If no sensor is connected, None will be
+        returned.  This method does not loop, retry or wait for a sensor to be
+        attached.  If a communication failure such as a failed checksum or
+        invalid response occurs, None will be returned rather than raising an
+        exception.  The only exception is that an
+        xhtiss_091.DeadFirmwareException can be raised if the sensor returns
+        '????' ten times in a row which is the signature we expect from an
+        0.9.1 firmware that has crashed hard, and of course any USB-based
+        exception can be thrown if the SPI adapter we are talking to has a
+        failure of some kind.
+
+        This class does track repeated connection attempts and will log info-
+        level messages if things go poorly.
+        '''
+
+        # Send a NOP command.  This will be interpreted as an unsupported
+        # command by 0.9.1 firmware.
+        tx_cmd = b'\x34\x00\x00'
+        tx_cmd = tx_cmd + bytes([xhtiss_092.crc8(tx_cmd)])
+        rsp = self.bus.transact(tx_cmd)
+        if rsp == b'????':
+            self.dead_fw_attempts += 1
+            if self.dead_fw_attempts % 10 == 0:
+                if self.dead_fw_attempts == 10:
+                    logging.info('Repeated probe rsp: %s, 0.9.1 firmware '
+                                 'likely dead', rsp)
+                raise xhtiss_091.DeadFirmwareException()
+            return None
+        self.dead_fw_attempts = 0
+
+        if rsp == b'\xAA\xBB??':
+            return xhtiss_091.Comms(self.bus)
+
+        # The response didn't look like 0.9.1 firmware, analyze it.
+        if rsp[:3] != b'\xAA\x00\x34':
+            logging.info('Response prefix mismatch probing comms, '
+                         'expected: %s rsp: %s', b'\xAA\x00\x34', rsp)
+            return None
+        csum = xhtiss_092.crc8(rsp[0:3])
+        if rsp[3] != csum:
+            logging.info('Response checksum error probing comms, '
+                         'expected: 0x%02X rsp: %s', csum, rsp)
+            return None
+
+        # The response was good for an 0.9.2 or higher firmware; we can
+        # double-check the sticky status code.
+        rsp = self.bus.transact(b'\x00\x00')
+        if rsp[:2] != b'\xAA\x00':
+            logging.info('Response prefix mismatch probing sticky status, '
+                         'expected: %s rsp: %s', b'\xAA\x00', rsp)
+            return None
+
+        # Starting the comms synchronizes with the sensor and tests its
+        # checksum handling, which noise can make fail in many ways.  Even a
+        # USB error can be left to the next probe, which will see it again if
+        # the SPI adapter has failed.
+        try:
+            return xhtiss_092.Comms(self.bus)
+        except Exception as e:
+            logging.info('Starting 0.9.2 comms failed: %s: %s',
+                         type(e).__name__, e)
+            return None
+
+
 class XHTISS:
     '''
     This is a driver for the high-temperature XHTISS sensor with an SPI
     interface.
     '''
-    def __init__(self, bus):
+    def __init__(self, bus, comms):
         self.bus               = bus
+        self.comms             = comms
         self._halt_yield       = True
         self.last_time_ns      = 0
         self.poll_interval_sec = 0
-
-        self.comms = XHTISS._probe_comms(bus)
 
         (self.serial_num,
          self.fw_version_str,
@@ -42,48 +114,21 @@ class XHTISS:
         return 'XHTISS(%s)' % self.serial_num
 
     @staticmethod
-    def _probe_comms(bus):
-        # Probe the target firmware.
-        tx_cmd = b'\x34\x00\x00'
-        tx_cmd = tx_cmd + bytes([xhtiss_092.crc8(tx_cmd)])
-        retries = 0
+    def probe_bus(bus, retry_interval_secs=1):
+        '''
+        Instantiates an XHTISSProber and continually probes the bus until an
+        XHTISS device is detected.  Returns a new XHTISS instance that can be
+        used to talk to the device.
+        '''
+        prober = XHTISSProber(bus)
         while True:
-            # Send a NOP command.  This will be interpreted as an unsupported
-            # command by 0.9.1 firmware.
-            rsp = bus.transact(tx_cmd)
-            if rsp == b'????':
-                retries += 1
-                if retries == 10:
-                    logging.info('Repeated probe rsp: %s, 0.9.1 firmware '
-                                 'likely dead', rsp)
-                    raise xhtiss_091.DeadFirmwareException()
-                continue
-            if rsp == b'\xAA\xBB??':
-                return xhtiss_091.Comms(bus)
+            comms = prober.probe()
+            if comms:
+                return XHTISS(bus, comms)
 
-            # The response didn't look like 0.9.1 firmware, analyze it.
-            if rsp[:3] != b'\xAA\x00\x34':
-                logging.info('Response prefix mismatch probing comms, '
-                             'expected: %s rsp: %s', b'\xAA\x00\x34', rsp)
-                time.sleep(1)
-                continue
-            csum = xhtiss_092.crc8(rsp[0:3])
-            if rsp[3] != csum:
-                logging.info('Response checksum error probing comms, '
-                             'expected: 0x%02X rsp: %s', csum, rsp)
-                time.sleep(1)
-                continue
-
-            # The response was good for an 0.9.2 or higher firmware; we can
-            # double-check the sticky status code.
-            rsp = bus.transact(b'\x00\x00')
-            if rsp[:2] != b'\xAA\x00':
-                logging.info('Response prefix mismatch probing sticky status, '
-                             'expected: %s rsp: %s', b'\xAA\x00', rsp)
-                time.sleep(1)
-                continue
-
-            return xhtiss_092.Comms(bus)
+            # If we are seeing the dead firmware signature, retry immediately.
+            if prober.dead_fw_attempts == 0:
+                time.sleep(retry_interval_secs)
 
     def _read_ids(self):
         data = self.comms._get_nvstore(0xCA01, 24)

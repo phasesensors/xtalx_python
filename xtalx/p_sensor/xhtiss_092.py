@@ -148,6 +148,27 @@ class PrevCommandUnrecognizedError(XtalXException):
         self.err_code = err_code
 
 
+class SynchronizeFailedException(XtalXException):
+    '''
+    The sensor didn't answer a NOP correctly, with a clear sticky status, in
+    any of the attempts made to synchronize with it.
+    '''
+
+
+class ChecksumTestFailedException(XtalXException):
+    '''
+    The sensor didn't handle a command with a bad checksum, and then one
+    with a good checksum, as expected.
+    '''
+
+
+class UnsupportedFirmwareException(XtalXException):
+    '''
+    The sensor answered as firmware older than 0.9.2, which these comms
+    don't support.
+    '''
+
+
 class Comms:
     '''
     Communication protocol for sensor firmare 0.9.2 or later.
@@ -157,16 +178,21 @@ class Comms:
 
         self._synchronize()
 
+        # Check that the sensor flags a command with a bad checksum, and that
+        # a good command then clears the flag.
         self.nop(corrupt_csum=1)
-        assert self._read_err() == SPIErrorCode.BAD_CSUM
+        if self._read_err() != SPIErrorCode.BAD_CSUM:
+            raise ChecksumTestFailedException('Bad checksum not flagged.')
 
         try:
             self.nop()
         except PrevCommandChecksumError:
             pass
         except Exception as exc:
-            raise Exception('Should have had a checksum error!') from exc
-        assert self._read_err() == SPIErrorCode.OK
+            raise ChecksumTestFailedException(
+                'Should have had a checksum error!') from exc
+        if self._read_err() != SPIErrorCode.OK:
+            raise ChecksumTestFailedException('Checksum error not cleared.')
 
     def _csum_transact(self, cmd, corrupt_csum=0):
         tx_csum = crc8(cmd) + corrupt_csum
@@ -191,15 +217,20 @@ class Comms:
             raise ProtocolError(tx_cmd, data)
         return data[1]
 
-    def _synchronize(self):
+    def _synchronize(self, attempts=3):
+        '''
+        Sends NOPs until the sensor answers one correctly with a clear sticky
+        status, raising SynchronizeFailedException if it hasn't after the
+        given number of attempts.
+        '''
         tx_cmd = b'\x34\x00\x00'
         tx_cmd = tx_cmd + bytes([crc8(tx_cmd)])
-        while True:
+        for _ in range(attempts):
             rsp = self.bus.transact(tx_cmd)
             if rsp[0] != 0xAA:
                 continue
             if rsp[1] == 0xBB:
-                raise Exception('Unsupported firmware version.')
+                raise UnsupportedFirmwareException()
             if rsp[1] != 0x00:
                 continue
             if rsp[2] != 0x34:
@@ -214,6 +245,8 @@ class Comms:
                 continue
 
             return 0
+
+        raise SynchronizeFailedException()
 
     def _set_nvstore(self, addr, data):
         assert len(data) == 4

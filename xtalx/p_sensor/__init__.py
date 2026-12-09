@@ -1,10 +1,12 @@
 # Copyright (c) 2020-2023 by Phase Advanced Sensor Systems Corp.
 import xtalx.tools.usb
 
+from .fake_sensor import (FakeSensor, StaticFakeSensor,
+                          make_fake_polynomials)
 from .xhti import XHTI
 from .xhtis import XHTIS
 from .xhtism import XHTISM
-from .xhtiss import XHTISS
+from .xhtiss import XHTISS, XHTISSProber
 from .xmhti import XMHTI
 from .xti import XTI
 
@@ -61,10 +63,14 @@ __all__ = ['find_xti',
            'find_one_xmhti',
            'make_xmhti',
            'make',
+           'FakeSensor',
+           'StaticFakeSensor',
+           'make_fake_polynomials',
            'XTI',
            'XHTI',
            'XHTIS',
            'XHTISM',
            'XHTISS',
+           'XHTISSProber',
            'XMHTI',
            ]
