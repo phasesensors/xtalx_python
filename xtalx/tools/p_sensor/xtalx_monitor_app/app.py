@@ -473,7 +473,8 @@ class MainWindow(QMainWindow):
     def diagnostics_summary(self):
         '''
         Returns lines describing the monitor's state, for a diagnostics
-        dump: its limits, and each sensor's history and recording.
+        dump: its limits, and each sensor's history, the room reserved in
+        its plots' series (see PlotPanel._reserve()), and its recording.
         '''
         m     = self.monitor
         limit = m.memory_limit
@@ -483,10 +484,12 @@ class MainWindow(QMainWindow):
         for e in m.entries:
             h = e.history
             lines.append('sensor %s (%s, %s): %d points of %d capacity, '
-                         'limit %s, tiers %s, generation %d' %
+                         'limit %s, plots reserved %s, tiers %s, '
+                         'generation %d' %
                          (e.name, e.kind,
                           'connected' if e.connected else 'disconnected',
-                          len(h), h.data.shape[1], h.limit, h.counts,
+                          len(h), h.data.shape[1], h.limit,
+                          self.plots.reserved.get(e), h.counts,
                           h.generation))
         for key, rec in self.recorders.items():
             for name, st in sorted(rec.status().items()):

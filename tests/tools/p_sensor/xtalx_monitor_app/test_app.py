@@ -164,7 +164,12 @@ class TestMainWindow(unittest.TestCase):
             'sensor FAKE-1 (fake, connected): %d points of '
             % (10 * HISTORY_RATE_HZ)))
         self.assertIn(' generation 0', lines[2])
+        self.assertIn(' plots reserved None,', lines[2])
         self.assertTrue(lines[3].startswith('sensor FAKE-2 '))
+
+        # Once a sensor's series are reserved, the size.
+        w.plots.reserved[w.monitor.entries[1]] = 3024
+        self.assertIn(' plots reserved 3024,', w.diagnostics_summary()[3])
 
 
 class TestMain(unittest.TestCase):
