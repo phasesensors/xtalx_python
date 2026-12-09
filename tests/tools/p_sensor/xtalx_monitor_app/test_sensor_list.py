@@ -1,13 +1,17 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
+import math
 import unittest
 
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QColor, QMouseEvent, QPalette
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QImage, QMouseEvent,
+                           QPalette)
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
-    DISCONNECTED_ROLE, LIGHT_HIGHLIGHT, SensorListPanel, blend)
+    DISCONNECTED_ROLE, LIGHT_HIGHLIGHT, PRESSURE_GAP, PRESSURE_ROLE,
+    WIDEST_PRESSURE, SensorListPanel, blend, format_pressure, pressure_font,
+    text_width)
 
 from .qt_app import get_app
 
@@ -88,7 +92,30 @@ class TestHeader(unittest.TestCase):
     def header(self):
         self.app.processEvents()
         return (self.panel.show_all.geometry().getRect(),
-                self.panel.header_label.geometry().getRect())
+                self.panel.header_label.geometry().getRect(),
+                self.panel.unit_label.geometry().getRect())
+
+    def test_unit_over_pressures(self):
+        # The unit ends where the pressures do, and the clickable text
+        # stops short of it.
+        p = self.panel
+        p.add_entry(Entry('XTI-1'))
+        self.app.processEvents()
+        opt  = p._row_option()
+        text = p.list.itemDelegate().text_rect(opt)
+        vp   = p.list.viewport().mapTo(p, QPoint(0, 0))
+        self.assertEqual(p.unit_label.text(), 'PSI')
+        self.assertEqual(p.unit_label.geometry().right(),
+                         vp.x() + text.right())
+        self.assertLessEqual(p.header_label.geometry().right(),
+                             p.unit_label.geometry().left())
+
+        # And follows the pressures as the panel narrows.
+        p.resize(200, 400)
+        self.app.processEvents()
+        text = p.list.itemDelegate().text_rect(p._row_option())
+        self.assertEqual(p.unit_label.geometry().right(),
+                         vp.x() + text.right())
 
     def test_aligned_before_any_sensor(self):
         # With no sensors yet, the header is placed as it will be once the
@@ -150,3 +177,138 @@ class TestDisconnectedHighlight(unittest.TestCase):
         self.assertEqual(pal.color(A, HT), grey)
         self.assertEqual(pal.color(I, HT), grey)
         self.assertEqual(pal.color(I, HL), base.color(I, HL))
+
+
+class TestFormatPressure(unittest.TestCase):
+    def test_values(self):
+        self.assertEqual(format_pressure(14.69594), '14.6959')
+        self.assertEqual(format_pressure(0), '0.0000')
+        self.assertEqual(format_pressure(1.23456), '1.2346')
+        self.assertEqual(format_pressure(-0.5), '-0.5000')
+
+    def test_widest(self):
+        # Up to 30000 PSI: 9 digits and a point.
+        self.assertEqual(WIDEST_PRESSURE, '29999.9999')
+        self.assertEqual(format_pressure(15000), '15000.0000')
+
+    def test_no_pressure(self):
+        # Nothing before the first reading, a dash when out of range.
+        self.assertEqual(format_pressure(None), '')
+        self.assertEqual(format_pressure(math.nan), '\N{EN DASH}')
+
+    def test_tabular_figures(self):
+        fm = QFontMetrics(pressure_font(QFont()))
+        self.assertEqual(len({fm.horizontalAdvance(d)
+                              for d in '0123456789'}), 1)
+
+
+class TestPressure(unittest.TestCase):
+    def setUp(self):
+        self.app     = get_app()
+        self.panel   = SensorListPanel()
+        self.addCleanup(self.panel.deleteLater)
+        self.entries = [Entry('XHTISS-2-1000516'), Entry('XHTISS-2-1000517')]
+        for e in self.entries:
+            self.panel.add_entry(e)
+        self.changed = []
+        self.panel.list.model().dataChanged.connect(
+            lambda tl, br, roles: self.changed.append(tl.row()))
+
+    def pressure(self, row):
+        return self.panel.list.item(row).data(PRESSURE_ROLE)
+
+    def test_reaches_its_row(self):
+        self.assertEqual([self.pressure(r) for r in (0, 1)], ['', ''])
+        self.panel.set_pressure(self.entries[1], 1234.56789)
+        self.assertEqual([self.pressure(r) for r in (0, 1)],
+                         ['', '1234.5679'])
+        self.assertEqual(self.changed, [1])
+        self.panel.set_pressure(self.entries[0], math.nan)
+        self.assertEqual(self.pressure(0), '\N{EN DASH}')
+        self.assertEqual(self.changed, [1, 0])
+
+    def test_redrawn_only_if_changed(self):
+        self.panel.set_pressure(self.entries[0], 14.69594)
+        self.panel.set_pressure(self.entries[0], 14.69591)
+        self.assertEqual(self.changed, [0])
+        self.panel.set_pressure(self.entries[0], 14.69599)
+        self.assertEqual(self.changed, [0, 0])
+
+    def test_kept_when_disconnected(self):
+        self.panel.set_pressure(self.entries[0], 14.69594)
+        self.panel.set_connected(self.entries[0], False)
+        self.assertEqual(self.pressure(0), '14.6959')
+
+    def layout(self, row, width):
+        '''
+        Returns the delegate's row_layout() for row, drawn width pixels
+        wide.
+        '''
+        lw  = self.panel.list
+        opt = QStyleOptionViewItem()
+        lw.initViewItemOption(opt)
+        idx      = lw.model().index(row, 0)
+        opt.rect = QRect(0, 0, width, lw.visualRect(idx).height())
+        lw.itemDelegate().initStyleOption(opt, idx)
+        return lw.itemDelegate().row_layout(opt)
+
+    def test_text_width(self):
+        # Never too narrow for the text, though horizontalAdvance() rounds.
+        font = self.panel.list.font()
+        fm   = QFontMetrics(font)
+        for text in ('516', 'XHTISS-2-1000516', WIDEST_PRESSURE):
+            w = text_width(font, text)
+            self.assertIn(w - fm.horizontalAdvance(text), (0, 1))
+            self.assertEqual(fm.elidedText(text, Qt.TextElideMode.ElideRight,
+                                           w), text)
+
+    def test_layout(self):
+        e    = self.entries[0]
+        font = self.panel.list.font()
+        fm   = QFontMetrics(font)
+        self.panel.set_pressure(e, 29999.9999)
+        nw   = text_width(font, e.name)
+        vw   = text_width(pressure_font(font), WIDEST_PRESSURE)
+
+        # Wide: the whole name, and the pressure on the right.
+        name, value, rect = self.layout(0, 600)
+        self.assertEqual((name, value), (e.name, WIDEST_PRESSURE))
+        self.assertGreater(rect.width(), nw + PRESSURE_GAP + vw)
+
+        # Narrower: the name is elided first, and fits beside the pressure.
+        w = 600 - (rect.width() - nw - PRESSURE_GAP - vw) - 10
+        name, value, rect = self.layout(0, w)
+        self.assertEqual(value, WIDEST_PRESSURE)
+        self.assertTrue(name.endswith('\N{HORIZONTAL ELLIPSIS}'))
+        self.assertLessEqual(fm.horizontalAdvance(name) + PRESSURE_GAP + vw,
+                             rect.width())
+
+        # Only once the pressure itself doesn't fit does it go.
+        w -= rect.width() - vw
+        name, value, rect = self.layout(0, w)
+        self.assertEqual(value, WIDEST_PRESSURE)
+        self.assertEqual(name, '')
+        name, value, rect = self.layout(0, w - 1)
+        self.assertIsNone(value)
+
+        # With no pressure, the name has the row.
+        name, value, rect = self.layout(1, 600)
+        self.assertEqual((name, value), (self.entries[1].name, None))
+
+    def render(self):
+        img = QImage(self.panel.size(), QImage.Format.Format_ARGB32)
+        img.fill(0)
+        self.panel.render(img)
+        return img
+
+    def test_paints(self):
+        # Rows paint their pressures, selected or not, connected or not.
+        self.panel.resize(300, 200)
+        self.panel.list.setCurrentRow(1)
+        self.panel.set_connected(self.entries[1], False)
+        blank = self.render()
+        for e in self.entries:
+            self.panel.set_pressure(e, 14.69594)
+            img = self.render()
+            self.assertNotEqual(img, blank)
+            blank = img

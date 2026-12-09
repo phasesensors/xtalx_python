@@ -2,10 +2,14 @@
 # All rights reserved.
 '''
 The sidebar's list of sensors, with a "show all" checkbox above it that
-stays in view and '+'/'-' buttons below it.
+stays in view and '+'/'-' buttons below it.  Each row shows the sensor's
+latest pressure on its right, under the header's "PSI".
 '''
+import math
+
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QIcon, QPalette, QPixmap
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QIcon,
+                           QPalette, QPixmap)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
                                QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QStyle, QStyledItemDelegate,
@@ -18,6 +22,10 @@ from . import model
 SWATCH_SIZE       = 12
 ENTRY_ROLE        = Qt.ItemDataRole.UserRole
 DISCONNECTED_ROLE = Qt.ItemDataRole.UserRole + 1
+PRESSURE_ROLE     = Qt.ItemDataRole.UserRole + 2
+
+# The least space between a row's name and its pressure, in pixels.
+PRESSURE_GAP = 12
 
 # How much of the highlight colour a selected disconnected sensor's row
 # gets, blended into the list's background.
@@ -37,6 +45,41 @@ def blend(a, b, f):
     '''
     return QColor.fromRgbF(*(a.getRgbF()[i] * f + b.getRgbF()[i] * (1 - f)
                              for i in range(3)))
+
+
+def format_pressure(psi):
+    '''
+    Returns the text for a sensor's latest pressure, psi: nothing if it is
+    None (no reading yet), a dash if it is NaN (out of range), else to 4
+    decimal places.  The unit, PSI, is in the list's header.
+    '''
+    if psi is None:
+        return ''
+    if math.isnan(psi):
+        return '\N{EN DASH}'
+    return '%.4f' % psi
+
+
+# The widest pressure expected, from a 30000 PSI sensor.
+WIDEST_PRESSURE = format_pressure(29999.9999)
+
+
+def text_width(font, text):
+    '''
+    Returns the width of text in font, rounded up to whole pixels, so that
+    text in that width is never elided.
+    '''
+    return math.ceil(QFontMetricsF(font).horizontalAdvance(text))
+
+
+def pressure_font(font):
+    '''
+    Returns font with tabular figures, so that digits keep their place as
+    the pressure changes.
+    '''
+    f = QFont(font)
+    f.setFeature(QFont.Tag('tnum'), 1)
+    return f
 
 
 def swatch_icon(color):
@@ -89,6 +132,11 @@ class QuickCheckDelegate(QStyledItemDelegate):
     (white on the accent colour, on macOS), whatever the item's own colour.
     The row gets a light tint of the highlight instead, as macOS uses for
     selected text, and the grey text.
+
+    It draws each row's pressure, right-aligned in the row's text area,
+    in the colour of its name.  The name is elided to leave room for it;
+    only once the name has no room left does the pressure go too, as it
+    is what the user is reading.
     '''
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
@@ -109,6 +157,81 @@ class QuickCheckDelegate(QStyledItemDelegate):
                       QPalette.ColorGroup.Inactive):
             pal.setColor(group, QPalette.ColorRole.HighlightedText, grey)
         option.palette = pal
+
+    @staticmethod
+    def _style(option):
+        widget = option.widget
+        return widget.style() if widget else QApplication.style()
+
+    def text_rect(self, option):
+        '''
+        Returns the rectangle the style draws a row's text in, inside its
+        margins, for the style option option.
+        '''
+        style  = self._style(option)
+        margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin,
+                                   None, option.widget) + 1
+        return style.subElementRect(
+            QStyle.SubElement.SE_ItemViewItemText, option,
+            option.widget).adjusted(margin, 0, -margin, 0)
+
+    def row_layout(self, option):
+        '''
+        Returns (name, pressure, rect) for a row whose style option,
+        option, has been initialised by initStyleOption(): the name to draw,
+        elided if needed, and the pressure to draw in rect, right-aligned,
+        or None if there is no room for it (or no pressure).
+        '''
+        index  = option.index
+        name   = index.data(Qt.ItemDataRole.DisplayRole) or ''
+        value  = index.data(PRESSURE_ROLE)
+        rect   = self.text_rect(option)
+        room   = rect.width()
+        if value:
+            vw = text_width(pressure_font(option.font), value)
+            if vw <= room:
+                room -= vw + PRESSURE_GAP
+            else:
+                value = None
+        else:
+            value = None
+        name = option.fontMetrics.elidedText(name, Qt.TextElideMode.ElideRight,
+                                             max(room, 0))
+        return name, value, rect
+
+    def sizeHint(self, option, index):
+        # Names are elided to fit, so rows never need a horizontal scroll.
+        size = super().sizeHint(option, index)
+        size.setWidth(0)
+        return size
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        name, value, rect = self.row_layout(opt)
+        opt.text = name
+        style    = self._style(opt)
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt,
+                          painter, opt.widget)
+        if value is None:
+            return
+
+        # The colour the style draws the name in.
+        S = QStyle.StateFlag
+        if not opt.state & S.State_Enabled:
+            group = QPalette.ColorGroup.Disabled
+        elif opt.state & S.State_Active:
+            group = QPalette.ColorGroup.Active
+        else:
+            group = QPalette.ColorGroup.Inactive
+        role = (QPalette.ColorRole.HighlightedText
+                if opt.state & S.State_Selected else QPalette.ColorRole.Text)
+        painter.save()
+        painter.setPen(opt.palette.color(group, role))
+        painter.setFont(pressure_font(opt.font))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignRight |
+                         Qt.AlignmentFlag.AlignVCenter, value)
+        painter.restore()
 
     def editorEvent(self, event, item_model, option, index):
         if (event.type() == QEvent.Type.MouseButtonDblClick and
@@ -165,14 +288,16 @@ class SensorListPanel(QWidget):
         layout.setSpacing(0)
 
         # The header sits outside the list, so it never scrolls away.
-        # _align_header() places its checkbox over the rows' checkboxes and
-        # its text over the rows' colour swatches.
+        # _align_header() places its checkbox over the rows' checkboxes, its
+        # text over the rows' colour swatches and the pressures' unit over
+        # the pressures.
         self.header   = QWidget()
         self.show_all = ShowAllCheckBox(self.header)
         self.show_all.setToolTip('Show or hide all sensors')
         self.show_all.clicked.connect(self._show_all_clicked)
         self.header_label = HeaderLabel('Sensors', self.show_all)
         self.header_label.setParent(self.header)
+        self.unit_label = QLabel('PSI', self.header)
         self.header.setFixedHeight(
             max(self.show_all.sizeHint().height(),
                 self.header_label.sizeHint().height()) + 8)
@@ -182,10 +307,14 @@ class SensorListPanel(QWidget):
         self.list.setItemDelegate(QuickCheckDelegate(self.list))
         # A fixed icon size makes _row_option() match the real rows.
         self.list.setIconSize(QSize(SWATCH_SIZE, SWATCH_SIZE))
+        self.list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection)
         self.list.itemChanged.connect(self._item_changed)
         self.list.itemSelectionChanged.connect(self.selection_changed)
+        # A scroll bar that appears or goes resizes only the viewport.
+        self.list.viewport().installEventFilter(self)
         layout.addWidget(self.list, 1)
 
         buttons = QHBoxLayout()
@@ -234,8 +363,8 @@ class SensorListPanel(QWidget):
     def _align_header(self):
         '''
         Places the header's checkbox so its indicator is centred over the
-        rows' checkboxes, and its text so it starts where the rows' colour
-        swatches do.
+        rows' checkboxes, its text so it starts where the rows' colour
+        swatches do, and the pressures' unit so it ends where they do.
         '''
         opt   = self._row_option()
         style = self.list.style()
@@ -251,12 +380,26 @@ class SensorListPanel(QWidget):
         self.show_all.setGeometry(
             round(x - self.show_all.indicator_center_x()),
             (h - cb.height()) // 2, cb.width(), cb.height())
+        # The unit ends where the pressures, right-aligned, do.
+        unit = self.unit_label
+        us   = unit.sizeHint()
+        ux   = (vp_x + self.list.itemDelegate().text_rect(opt).right() + 1 -
+                us.width())
+        unit.setGeometry(ux, (h - us.height()) // 2, us.width(),
+                         us.height())
         # Start the text's first glyph, not its side bearing, at the swatch.
+        # It takes clicks up to the unit.
         label = self.header_label
         lh    = label.sizeHint().height()
         lx    = (vp_x + deco.x() -
                  label.fontMetrics().leftBearing(label.text()[0]))
-        label.setGeometry(lx, (h - lh) // 2, self.header.width(), lh)
+        label.setGeometry(lx, (h - lh) // 2, max(ux - lx, 0), lh)
+
+    def eventFilter(self, obj, event):
+        if (obj is self.list.viewport() and
+                event.type() == QEvent.Type.Resize):
+            self._align_header()
+        return super().eventFilter(obj, event)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -272,6 +415,7 @@ class SensorListPanel(QWidget):
                       Qt.ItemFlag.ItemIsSelectable |
                       Qt.ItemFlag.ItemIsUserCheckable)
         item.setData(ENTRY_ROLE, entry)
+        item.setData(PRESSURE_ROLE, '')
         item.setCheckState(Qt.CheckState.Checked if entry.visible else
                            Qt.CheckState.Unchecked)
         self.items[entry] = item
@@ -303,6 +447,16 @@ class SensorListPanel(QWidget):
             item.setToolTip('Departed: %s' % entry.error)
         else:
             item.setToolTip('')
+
+    def set_pressure(self, entry, psi):
+        '''
+        Shows psi as the sensor's latest pressure (see format_pressure()).
+        The row is redrawn only if its text changes.
+        '''
+        item = self.items[entry]
+        text = format_pressure(psi)
+        if item.data(PRESSURE_ROLE) != text:
+            item.setData(PRESSURE_ROLE, text)
 
     def selected_entry(self):
         items = self.list.selectedItems()
