@@ -260,36 +260,43 @@ class TestProbeBus(unittest.TestCase):
         sleep = mock.patch.object(xhtiss.time, 'sleep')
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
-        # probe_bus() opens the XHTISS it finds through the module's XHTISS
-        # name, so that is replaced by a stand-in.
-        self.probe_bus = xhtiss.XHTISS.probe_bus
-        make = mock.patch.object(xhtiss, 'XHTISS')
-        self.make = make.start()
-        self.addCleanup(make.stop)
+        # The XHTISS that probe_bus() opens would read its IDs and
+        # calibration from the sensor, so its constructor is a stand-in.
+        init = mock.patch.object(xhtiss.XHTISS, '__init__', autospec=True,
+                                 return_value=None)
+        self.init = init.start()
+        self.addCleanup(init.stop)
+
+    def assertOpened(self, x, bus, comms_type):
+        '''
+        Checks that x is the XHTISS that probe_bus() opened, on bus with
+        comms of comms_type.
+        '''
+        self.assertIsInstance(x, xhtiss.XHTISS)
+        (opened, opened_bus, comms), _ = self.init.call_args
+        self.assertIs(opened, x)
+        self.assertIs(opened_bus, bus)
+        self.assertIsInstance(comms, comms_type)
 
     def test_waits_between_failed_probes(self):
         bus = ScriptedBus(EMPTY, EMPTY, RSP_092, OK_STATUS)
         with self.assertLogs(level='INFO'):
-            x = self.probe_bus(bus, retry_interval_secs=0.5)
+            x = xhtiss.XHTISS.probe_bus(bus, retry_interval_secs=0.5)
         self.assertEqual(self.sleep.call_args_list, [mock.call(0.5)] * 2)
-        self.assertIs(x, self.make.return_value)
-        (opened_bus, comms), _ = self.make.call_args
-        self.assertIs(opened_bus, bus)
-        self.assertIsInstance(comms, FakeComms092)
+        self.assertOpened(x, bus, FakeComms092)
 
     def test_retries_dead_responses_at_once(self):
         bus = ScriptedBus(EMPTY, DEAD, DEAD, RSP_091)
         with self.assertLogs(level='INFO'):
-            x = self.probe_bus(bus)
+            x = xhtiss.XHTISS.probe_bus(bus)
         self.assertEqual(self.sleep.call_args_list, [mock.call(1)])
-        self.assertIs(x, self.make.return_value)
-        self.assertIsInstance(self.make.call_args.args[1], xhtiss_091.Comms)
+        self.assertOpened(x, bus, xhtiss_091.Comms)
 
     def test_dead_firmware_raises(self):
         bus = ScriptedBus(*[DEAD] * 10)
         with self.assertLogs(level='INFO'):
             with self.assertRaises(xhtiss_091.DeadFirmwareException):
-                self.probe_bus(bus)
+                xhtiss.XHTISS.probe_bus(bus)
         self.sleep.assert_not_called()
         self.assertEqual(len(bus.sent), 10)
-        self.make.assert_not_called()
+        self.init.assert_not_called()
