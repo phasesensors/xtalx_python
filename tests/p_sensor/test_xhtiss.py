@@ -301,7 +301,6 @@ class TestProbeBus(unittest.TestCase):
         self.assertEqual(len(bus.sent), 10)
         self.init.assert_not_called()
 
-    @unittest.expectedFailure
     def test_opens_the_class_called_on(self):
         # Called through a subclass, probe_bus() should open that subclass,
         # so that what it returns has the subclass's methods.
