@@ -113,18 +113,19 @@ class XHTISS:
     def __str__(self):
         return 'XHTISS(%s)' % self.serial_num
 
-    @staticmethod
-    def probe_bus(bus, retry_interval_secs=1):
+    @classmethod
+    def probe_bus(cls, bus, retry_interval_secs=1):
         '''
         Instantiates an XHTISSProber and continually probes the bus until an
-        XHTISS device is detected.  Returns a new XHTISS instance that can be
-        used to talk to the device.
+        XHTISS device is detected.  Returns a new instance of the class this
+        is called on (XHTISS or a subclass) that can be used to talk to the
+        device.
         '''
         prober = XHTISSProber(bus)
         while True:
             comms = prober.probe()
             if comms:
-                return XHTISS(bus, comms)
+                return cls(bus, comms)
 
             # If we are seeing the dead firmware signature, retry immediately.
             if prober.dead_fw_attempts == 0:
