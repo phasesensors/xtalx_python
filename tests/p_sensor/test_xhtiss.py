@@ -300,3 +300,15 @@ class TestProbeBus(unittest.TestCase):
         self.sleep.assert_not_called()
         self.assertEqual(len(bus.sent), 10)
         self.init.assert_not_called()
+
+    @unittest.expectedFailure
+    def test_opens_the_class_called_on(self):
+        # Called through a subclass, probe_bus() should open that subclass,
+        # so that what it returns has the subclass's methods.
+        class SubXHTISS(xhtiss.XHTISS):
+            pass
+
+        bus = ScriptedBus(RSP_091)
+        x = SubXHTISS.probe_bus(bus)
+        self.assertIsInstance(x, SubXHTISS)
+        self.assertOpened(x, bus, xhtiss_091.Comms)
