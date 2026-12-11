@@ -639,5 +639,10 @@ class SensorListPanel(QWidget):
         self._update_show_all()
 
     def _update_show_all(self):
-        state = model.show_all_state(e.visible for e in self.items)
-        self.show_all.setCheckState(CHECK_STATES[state])
+        # Only if it changes: setCheckState() repaints the checkbox even
+        # when it doesn't, and this runs on every item change, pressures
+        # included.
+        state = CHECK_STATES[model.show_all_state(e.visible
+                                                  for e in self.items)]
+        if self.show_all.checkState() != state:
+            self.show_all.setCheckState(state)

@@ -389,7 +389,6 @@ class TestRepaints(unittest.TestCase):
         self.app.processEvents()
         self.app.processEvents()
 
-    @unittest.expectedFailure
     def test_show_all_left_alone(self):
         # A new pressure doesn't repaint the "show all" checkbox.
         self.paints.watch(self.panel.show_all)
