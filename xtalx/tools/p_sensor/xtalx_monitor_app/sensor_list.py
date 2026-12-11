@@ -13,7 +13,7 @@ import re
 from PySide6.QtCore import (QEvent, QPoint, QRect, QSignalBlocker, QSize,
                             Qt, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QIcon,
-                           QPainter, QPalette, QPixmap)
+                           QPainter, QPalette, QPixmap, QRegion)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
                                QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QStyle, QStyledItemDelegate,
@@ -442,6 +442,9 @@ class SensorListPanel(QWidget):
     def __init__(self, parent=None, can_add=True):
         super().__init__(parent)
         self.items = {}
+        # The pressures changed since repaint_pressures(), in the list's
+        # viewport.
+        self.pressure_region = QRegion()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -715,7 +718,22 @@ class SensorListPanel(QWidget):
         # Without dataChanged: the list would repaint every row for it.
         with QSignalBlocker(self.list.model()):
             item.setData(PRESSURE_ROLE, text)
-        self.list.viewport().update(self._pressure_rect(item, old, text))
+        rect = self._pressure_rect(item, old, text)
+        self.pressure_region += rect
+        self.list.viewport().update(rect)
+
+    def repaint_pressures(self):
+        '''
+        Repaints the pressures set_pressure() has changed since the last
+        call now, rather than when the event loop next repaints the
+        window.  When the window's OpenGL widgets, its plots, repaint along
+        with any other widget, Qt also repaints their whole area in the
+        window's raster backing store, and uploads it all to the GPU again;
+        repainting the pressures on their own keeps that small.
+        '''
+        if not self.pressure_region.isEmpty():
+            self.list.viewport().repaint(self.pressure_region)
+            self.pressure_region = QRegion()
 
     def selected_entry(self):
         items = self.list.selectedItems()

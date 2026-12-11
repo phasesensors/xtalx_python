@@ -466,6 +466,28 @@ class TestRepaints(unittest.TestCase):
         self.assertNotEqual(name, item.data(SHORT_NAME_ROLE))
         self.assertEqual(self.repainted(e, 14.69594), row)
 
+    def test_repaint_pressures(self):
+        # The pressures changed are repainted at once, without the event
+        # loop, and only once.
+        vp = self.panel.list.viewport()
+        self.paints.watch(vp)
+        self.panel.repaint_pressures()
+        self.assertEqual(self.paints.regions[vp], [])
+        for e in self.entries:
+            self.panel.set_pressure(e, 14.69594)
+        self.panel.repaint_pressures()
+        rows = [self.panel.list.visualItemRect(self.panel.items[e])
+                for e in self.entries]
+        rects = [r.boundingRect() for r in self.paints.regions[vp]]
+        self.assertEqual(len(rects), 1)
+        both = rows[0].united(rows[1])
+        self.assertEqual((rects[0].top(), rects[0].bottom(), rects[0].right()),
+                         (both.top(), both.bottom(), both.right()))
+        self.assertGreater(rects[0].left(), both.left())
+        self.settle()
+        self.panel.repaint_pressures()
+        self.assertEqual(len(self.paints.regions[vp]), 1)
+
     def pixmaps(self):
         '''
         Repaints the list, and returns the cache keys of the pixmaps its
