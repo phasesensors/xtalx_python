@@ -15,7 +15,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     SHORT_NAME_ROLE, WIDEST_NAME, WIDEST_PRESSURE, SensorListPanel, blend,
     format_pressure, pressure_font, short_names, text_width)
 
-from .qt_app import get_app
+from .qt_app import PaintRecorder, get_app
 
 
 class Entry:
@@ -368,6 +368,34 @@ class TestPressure(unittest.TestCase):
             img = self.render()
             self.assertNotEqual(img, blank)
             blank = img
+
+
+class TestRepaints(unittest.TestCase):
+    def setUp(self):
+        self.app   = get_app()
+        self.panel = SensorListPanel()
+        self.panel.resize(300, 200)
+        self.addCleanup(self.panel.deleteLater)
+        self.addCleanup(self.panel.close)
+        self.entries = [Entry('XHTISS-2-1000516'), Entry('XHTISS-2-1000517')]
+        for e in self.entries:
+            self.panel.add_entry(e)
+        self.panel.show()
+        self.settle()
+        self.paints = PaintRecorder()
+
+    def settle(self):
+        # Twice, for work the list does from a zero timer.
+        self.app.processEvents()
+        self.app.processEvents()
+
+    @unittest.expectedFailure
+    def test_show_all_left_alone(self):
+        # A new pressure doesn't repaint the "show all" checkbox.
+        self.paints.watch(self.panel.show_all)
+        self.panel.set_pressure(self.entries[0], 14.69594)
+        self.settle()
+        self.assertEqual(self.paints.regions[self.panel.show_all], [])
 
 
 class TestShortNames(unittest.TestCase):
