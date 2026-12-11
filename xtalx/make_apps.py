@@ -12,11 +12,14 @@ executable is only a shell script that hands over to Python.
 
     python3 -m xtalx.make_apps [--out DIR]
 
-writes the apps into DIR, by default the current directory.  Drag them into
-/Applications, or anywhere else, to use them.  Each bundle records the path
-of the Python interpreter, and of this copy of xtalx if that interpreter
-wouldn't otherwise find it (e.g. a source checkout), so rebuild them if
-either moves.  To pass options to an app, e.g. for testing:
+writes the apps into DIR, by default the current directory, each with its
+README as a PDF beside it, such as "XtalX Monitor README.pdf", if this copy
+of xtalx has one (the Makefile's docs target builds them; a package built
+with the Makefile includes them).  Drag the apps into /Applications, or
+anywhere else, to use them.  Each bundle records the path of the Python
+interpreter, and of this copy of xtalx if that interpreter wouldn't
+otherwise find it (e.g. a source checkout), so rebuild them if either
+moves.  To pass options to an app, e.g. for testing:
 
     open -a "XtalX Monitor" --args --enable-fake-support
 '''
@@ -45,14 +48,17 @@ class AppSpec:
     What a launcher app runs and how macOS shows it: its name (in the
     Finder, the menu bar and the Command-Tab switcher), bundle identifier,
     the name of its executable inside the bundle, the module it runs with
-    "python3 -m" and its icon, a 1024 x 1024 PNG.
+    "python3 -m", its icon, a 1024 x 1024 PNG, and its README as a PDF,
+    if it has one.
     '''
-    def __init__(self, name, bundle_id, exec_name, module, icon_png):
-        self.name      = name
-        self.bundle_id = bundle_id
-        self.exec_name = exec_name
-        self.module    = module
-        self.icon_png  = icon_png
+    def __init__(self, name, bundle_id, exec_name, module, icon_png,
+                 readme_pdf=None):
+        self.name       = name
+        self.bundle_id  = bundle_id
+        self.exec_name  = exec_name
+        self.module     = module
+        self.icon_png   = icon_png
+        self.readme_pdf = readme_pdf
 
 
 def version():
@@ -162,6 +168,20 @@ def build_app(spec, out, python):
     return app
 
 
+def copy_readme(spec, out):
+    '''
+    Copies spec's README PDF into the directory out, named after the app
+    so that apps' READMEs don't overwrite each other, replacing any older
+    copy.  Returns the copy's path, or None if this copy of xtalx has no
+    README PDF for the app.
+    '''
+    if spec.readme_pdf is None or not os.path.isfile(spec.readme_pdf):
+        return None
+    dest = os.path.abspath(os.path.join(out, spec.name + ' README.pdf'))
+    shutil.copyfile(spec.readme_pdf, dest)
+    return dest
+
+
 def app_specs():
     '''
     Returns the AppSpec of every app in the package.
@@ -196,6 +216,12 @@ def build(specs, description, argv=None):
     root = xtalx_root(args.python)
     for spec in specs:
         print('Built %s' % build_app(spec, args.out, args.python))
+        readme = copy_readme(spec, args.out)
+        if readme is not None:
+            print('  with its README: %s' % readme)
+        elif spec.readme_pdf is not None:
+            print("  without its README: this copy of xtalx has no %s "
+                  "(make docs builds it)" % spec.readme_pdf)
     print('  running: %s -m <app>' % args.python)
     if root is not None:
         print('  with xtalx from: %s' % root)

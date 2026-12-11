@@ -26,11 +26,12 @@ monitor:
 
     python3 -m xtalx.tools.p_sensor.xtalx_monitor_app.make_app --out ~/Desktop
 
-Drag it into /Applications, or anywhere else.  The app records the path of
-the Python interpreter that built it (use `--python` to pick another), and
-of the xtalx source tree if that interpreter wouldn't find xtalx by itself,
-so build it again if either moves.  Upgrading xtalx with pip doesn't need a
-new launcher.
+Both also write this guide beside the app, as "XtalX Monitor README.pdf".
+Drag the app into /Applications, or anywhere else.  The app records the
+path of the Python interpreter that built it (use `--python` to pick
+another), and of the xtalx source tree if that interpreter wouldn't find
+xtalx by itself, so build it again if either moves.  Upgrading xtalx with
+pip doesn't need a new launcher.
 
 To pass options to the app, for example for testing:
 
