@@ -10,7 +10,8 @@ instead (see short_names()).
 import math
 import re
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtCore import (QEvent, QPoint, QRect, QSignalBlocker, QSize,
+                            Qt, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QIcon,
                            QPainter, QPalette, QPixmap)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
@@ -259,18 +260,20 @@ class QuickCheckDelegate(QStyledItemDelegate):
             QStyle.SubElement.SE_ItemViewItemText, option,
             option.widget).adjusted(margin, 0, -margin, 0)
 
-    def row_layout(self, option):
+    def row_layout(self, option, value=None):
         '''
         Returns (name, pressure, rect) for a row whose style option,
         option, has been initialised by initStyleOption(): the name to draw,
         elided if needed, and the pressure to draw in rect, right-aligned,
-        or None if there is no room for it (or no pressure).
+        or None if there is no room for it (or no pressure).  The pressure
+        is the row's own, or the text value if given.
         '''
         index  = option.index
         short  = option.rect.width() < self.full_width
         name   = index.data(SHORT_NAME_ROLE if short else
                             Qt.ItemDataRole.DisplayRole) or ''
-        value  = index.data(PRESSURE_ROLE)
+        if value is None:
+            value = index.data(PRESSURE_ROLE)
         rect   = self.text_rect(option)
         room   = rect.width()
         if value:
@@ -670,15 +673,49 @@ class SensorListPanel(QWidget):
         else:
             item.setToolTip('')
 
+    def _pressure_rect(self, item, old, new):
+        '''
+        Returns the part of item's row, in viewport coordinates, to repaint
+        when its pressure changes from the text old to new: from the left
+        of the wider of the two, to clear the old, to the row's right edge.
+        The name beside them stays as it is, as the list is wide enough for
+        any name beside the widest pressure expected (see sizeHint() and
+        minimumSizeHint()); should a wider pressure change it after all,
+        the whole row.
+        '''
+        lw   = self.list
+        dlg  = lw.itemDelegate()
+        row  = lw.visualItemRect(item)
+        opt  = QStyleOptionViewItem()
+        lw.initViewItemOption(opt)
+        opt.rect = row
+        dlg.initStyleOption(opt, lw.indexFromItem(item))
+        font = pressure_font(opt.font)
+        ow   = text_width(font, old)
+        nw   = text_width(font, new)
+        if ow != nw and (dlg.row_layout(opt, old)[0] !=
+                         dlg.row_layout(opt, new)[0]):
+            return row
+        # With a little room on the left, for antialiasing.
+        left = max(dlg.text_rect(opt).right() + 1 - max(ow, nw) - 2,
+                   row.left())
+        return QRect(left, row.top(), row.right() + 1 - left, row.height())
+
     def set_pressure(self, entry, psi):
         '''
         Shows psi as the sensor's latest pressure (see format_pressure()).
-        The row is redrawn only if its text changes.
+        Only if its text changes is anything repainted, and then only the
+        pressure if the name stays as it is (see _pressure_rect()).
         '''
         item = self.items[entry]
         text = format_pressure(psi)
-        if item.data(PRESSURE_ROLE) != text:
+        old  = item.data(PRESSURE_ROLE)
+        if old == text:
+            return
+        # Without dataChanged: the list would repaint every row for it.
+        with QSignalBlocker(self.list.model()):
             item.setData(PRESSURE_ROLE, text)
+        self.list.viewport().update(self._pressure_rect(item, old, text))
 
     def selected_entry(self):
         items = self.list.selectedItems()

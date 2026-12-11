@@ -224,17 +224,13 @@ class TestPressure(unittest.TestCase):
         self.panel.set_pressure(self.entries[1], 1234.56789)
         self.assertEqual([self.pressure(r) for r in (0, 1)],
                          ['', '1234.5679'])
-        self.assertEqual(self.changed, [1])
         self.panel.set_pressure(self.entries[0], math.nan)
         self.assertEqual(self.pressure(0), '\N{EN DASH}')
-        self.assertEqual(self.changed, [1, 0])
 
-    def test_redrawn_only_if_changed(self):
+    def test_no_data_changed(self):
+        # The list would repaint every row for it (see TestRepaints).
         self.panel.set_pressure(self.entries[0], 14.69594)
-        self.panel.set_pressure(self.entries[0], 14.69591)
-        self.assertEqual(self.changed, [0])
-        self.panel.set_pressure(self.entries[0], 14.69599)
-        self.assertEqual(self.changed, [0, 0])
+        self.assertEqual(self.changed, [])
 
     def test_kept_when_disconnected(self):
         self.panel.set_pressure(self.entries[0], 14.69594)
@@ -395,6 +391,80 @@ class TestRepaints(unittest.TestCase):
         self.panel.set_pressure(self.entries[0], 14.69594)
         self.settle()
         self.assertEqual(self.paints.regions[self.panel.show_all], [])
+
+    def repainted(self, entry, psi):
+        '''
+        Sets entry's pressure to psi, and returns the bounding rectangle
+        of the list's repaints that follow, or None if there were none.
+        '''
+        vp = self.panel.list.viewport()
+        self.paints.watch(vp)
+        self.panel.set_pressure(entry, psi)
+        self.settle()
+        rect = None
+        for region in self.paints.regions[vp]:
+            br   = region.boundingRect()
+            rect = br if rect is None else rect.united(br)
+        return rect
+
+    def test_repaints_pressure(self):
+        # A new pressure as wide as the last repaints only the pressure, at
+        # the row's right.
+        lw  = self.panel.list
+        e   = self.entries[1]
+        row = lw.visualItemRect(self.panel.items[e])
+        self.repainted(e, 14.69594)
+        rect = self.repainted(e, 14.71234)
+        self.assertEqual((rect.top(), rect.height(), rect.right()),
+                         (row.top(), row.height(), row.right()))
+        opt  = self.panel._row_option()
+        text = lw.itemDelegate().text_rect(opt)
+        vw   = text_width(pressure_font(opt.font), '14.7123')
+        self.assertLess(rect.width(), vw + 8)
+        self.assertGreaterEqual(rect.left(), text.right() + 1 - vw - 4)
+
+        # The same text repaints nothing.
+        self.assertIsNone(self.repainted(e, 14.71231))
+
+    def test_repaints_wider(self):
+        # A pressure wider or narrower than the last repaints from the
+        # wider of the two, to clear the old, to the row's right.
+        lw   = self.panel.list
+        e    = self.entries[0]
+        row  = lw.visualItemRect(self.panel.items[e])
+        opt  = self.panel._row_option()
+        text = lw.itemDelegate().text_rect(opt)
+        font = pressure_font(opt.font)
+        self.repainted(e, 9.99994)
+        for psi, wider in ((10.00004, '10.0000'), (math.nan, '10.0000'),
+                           (9.99994, '9.9999')):
+            rect = self.repainted(e, psi)
+            vw   = text_width(font, wider)
+            self.assertEqual((rect.top(), rect.height(), rect.right()),
+                             (row.top(), row.height(), row.right()))
+            self.assertLessEqual(rect.left(), text.right() + 1 - vw)
+            self.assertGreaterEqual(rect.left(), text.right() + 1 - vw - 4)
+
+    def test_repaints_row(self):
+        # In the narrowest list, a pressure wider than the widest expected
+        # elides the short name beside it, so it repaints the whole row, and
+        # so does the next, which doesn't.
+        self.panel.resize(self.panel.minimumSizeHint().width(), 200)
+        self.settle()
+        lw   = self.panel.list
+        e    = self.entries[0]
+        item = self.panel.items[e]
+        row  = lw.visualItemRect(item)
+        self.repainted(e, 14.69594)
+        self.assertEqual(self.repainted(e, 123456.7), row)
+        opt = QStyleOptionViewItem()
+        lw.initViewItemOption(opt)
+        opt.rect = row
+        lw.itemDelegate().initStyleOption(opt, lw.indexFromItem(item))
+        name, value, _ = lw.itemDelegate().row_layout(opt)
+        self.assertEqual(value, '123456.7000')
+        self.assertNotEqual(name, item.data(SHORT_NAME_ROLE))
+        self.assertEqual(self.repainted(e, 14.69594), row)
 
     def pixmaps(self):
         '''
