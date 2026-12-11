@@ -180,7 +180,6 @@ class TestDisconnectedHighlight(unittest.TestCase):
         self.assertEqual(pal.color(I, HT), grey)
         self.assertEqual(pal.color(I, HL), base.color(I, HL))
 
-    @unittest.expectedFailure
     def test_grey_follows_palette(self):
         # A disconnected sensor's name and pressure are in the palette's
         # grey as it is when drawn, not as it was when the sensor departed:

@@ -12,8 +12,8 @@ import re
 
 from PySide6.QtCore import (QEvent, QPoint, QRect, QSignalBlocker, QSize,
                             Qt, Signal)
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QIcon,
-                           QPainter, QPalette, QPixmap, QRegion)
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QIcon, QPainter,
+                           QPalette, QPixmap, QRegion)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
                                QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QStyle, QStyledItemDelegate,
@@ -227,9 +227,12 @@ class QuickCheckDelegate(QStyledItemDelegate):
         super().initStyleOption(option, index)
         if not index.data(DISCONNECTED_ROLE):
             return
+        # The grey the palette has now, which dark mode changes, for the
+        # name and pressure in every state.
         pal  = option.palette
         grey = pal.color(QPalette.ColorGroup.Disabled,
                          QPalette.ColorRole.Text)
+        pal.setColor(QPalette.ColorRole.Text, grey)
         pal.setColor(QPalette.ColorGroup.Active, QPalette.ColorRole.Highlight,
                      blend(pal.color(QPalette.ColorGroup.Active,
                                      QPalette.ColorRole.Highlight),
@@ -665,12 +668,6 @@ class SensorListPanel(QWidget):
         '''
         item = self.items[entry]
         item.setData(DISCONNECTED_ROLE, not connected)
-        if connected:
-            item.setData(Qt.ItemDataRole.ForegroundRole, None)
-        else:
-            item.setForeground(QBrush(self.palette().color(
-                self.palette().ColorGroup.Disabled,
-                self.palette().ColorRole.Text)))
         if not connected and entry.error is not None:
             item.setToolTip('Departed: %s' % entry.error)
         else:
