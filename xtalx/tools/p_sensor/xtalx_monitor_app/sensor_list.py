@@ -292,6 +292,19 @@ class QuickCheckDelegate(QStyledItemDelegate):
         size.setWidth(0)
         return size
 
+    @staticmethod
+    def _color_group(option):
+        '''
+        Returns the palette's colour group the style draws a row in, for
+        the style option option.
+        '''
+        S = QStyle.StateFlag
+        if not option.state & S.State_Enabled:
+            return QPalette.ColorGroup.Disabled
+        if option.state & S.State_Active:
+            return QPalette.ColorGroup.Active
+        return QPalette.ColorGroup.Inactive
+
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
@@ -304,15 +317,10 @@ class QuickCheckDelegate(QStyledItemDelegate):
             return
 
         # The colour the style draws the name in.
-        S = QStyle.StateFlag
-        if not opt.state & S.State_Enabled:
-            group = QPalette.ColorGroup.Disabled
-        elif opt.state & S.State_Active:
-            group = QPalette.ColorGroup.Active
-        else:
-            group = QPalette.ColorGroup.Inactive
-        role = (QPalette.ColorRole.HighlightedText
-                if opt.state & S.State_Selected else QPalette.ColorRole.Text)
+        group = self._color_group(opt)
+        role  = (QPalette.ColorRole.HighlightedText
+                 if opt.state & QStyle.StateFlag.State_Selected else
+                 QPalette.ColorRole.Text)
         painter.save()
         painter.setPen(opt.palette.color(group, role))
         painter.setFont(pressure_font(opt.font))
