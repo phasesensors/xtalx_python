@@ -158,7 +158,6 @@ class TestPlotPanel(unittest.TestCase):
             self.pp.set_visible(self.b, True)
             self.assertView(set_y_lim.call_args.args, _fit_limits(10, 20.09))
 
-    @unittest.expectedFailure
     def test_following_fits_only_shown_plots(self):
         # Fitting the hidden plots would be wasted work: they're fitted
         # when a mode switch shows them.
