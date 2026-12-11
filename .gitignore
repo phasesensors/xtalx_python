@@ -4,3 +4,5 @@ dist/
 *.egg-info/
 build/
 .DS_Store
+# Built from each app's README.md by make docs.
+**/resources/README.pdf

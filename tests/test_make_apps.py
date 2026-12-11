@@ -13,6 +13,7 @@ from unittest import mock
 import xtalx
 from xtalx import make_apps
 from xtalx.make_apps import AppSpec
+from xtalx.tools.p_sensor.xtalx_monitor_app import make_app
 
 
 SPEC = AppSpec(name='Test App', bundle_id='com.example.test-app',
@@ -75,15 +76,62 @@ class TestAppSpecs(unittest.TestCase):
         self.assertEqual(spec.module,
                          'xtalx.tools.p_sensor.xtalx_monitor_app')
         self.assertTrue(os.path.isfile(spec.icon_png))
+        # The PDF is built from the README.md beside the module, next to
+        # the icon.
+        self.assertEqual(spec.readme_pdf,
+                         os.path.join(os.path.dirname(spec.icon_png),
+                                      'README.pdf'))
+        self.assertTrue(os.path.isfile(os.path.join(
+            os.path.dirname(os.path.dirname(spec.readme_pdf)),
+            'README.md')))
+
+
+class TestCopyReadme(unittest.TestCase):
+    def spec(self, readme_pdf):
+        return AppSpec(name='Test App', bundle_id='com.example.test-app',
+                       exec_name='test-app', module='some.package.app',
+                       icon_png='/nowhere/icon.png', readme_pdf=readme_pdf)
+
+    def test_named_after_the_app(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = os.path.join(tmp, 'README.pdf')
+            with open(pdf, 'wb') as f:
+                f.write(b'%PDF new')
+            out = os.path.join(tmp, 'out')
+            os.mkdir(out)
+            dest = os.path.join(out, 'Test App README.pdf')
+            with open(dest, 'wb') as f:
+                f.write(b'%PDF older')
+
+            self.assertEqual(make_apps.copy_readme(self.spec(pdf), out),
+                             dest)
+            with open(dest, 'rb') as f:
+                self.assertEqual(f.read(), b'%PDF new')
+
+    def test_none(self):
+        with tempfile.TemporaryDirectory() as out:
+            self.assertIsNone(make_apps.copy_readme(self.spec(None), out))
+            self.assertIsNone(make_apps.copy_readme(
+                self.spec(os.path.join(out, 'missing.pdf')), out))
+            self.assertEqual(os.listdir(out), [])
 
 
 @unittest.skipUnless(sys.platform == 'darwin', 'Builds macOS bundles.')
 class TestBuild(unittest.TestCase):
     def test_builds_every_app(self):
-        with tempfile.TemporaryDirectory() as out:
-            with contextlib.redirect_stdout(io.StringIO()):
-                make_apps.main(['--out', out])
-            self.assertEqual(os.listdir(out), ['XtalX Monitor.app'])
+        with tempfile.TemporaryDirectory() as tmp:
+            # The real README.pdf exists only once make docs has run.
+            pdf = os.path.join(tmp, 'README.pdf')
+            with open(pdf, 'wb') as f:
+                f.write(b'%PDF')
+            out = os.path.join(tmp, 'out')
+            os.mkdir(out)
+            with mock.patch.object(make_app.APP, 'readme_pdf', pdf):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    make_apps.main(['--out', out])
+            self.assertEqual(sorted(os.listdir(out)),
+                             ['XtalX Monitor README.pdf',
+                              'XtalX Monitor.app'])
 
             contents = os.path.join(out, 'XtalX Monitor.app', 'Contents')
             with open(os.path.join(contents, 'Info.plist'), 'rb') as f:
@@ -101,6 +149,18 @@ class TestBuild(unittest.TestCase):
                               f.read())
             self.assertTrue(os.path.getsize(
                 os.path.join(contents, 'Resources', 'AppIcon.icns')))
+
+    def test_without_readme(self):
+        # A copy of xtalx without the README PDF, such as a source checkout
+        # before make docs, still builds the app, and says so.
+        with tempfile.TemporaryDirectory() as out:
+            missing = os.path.join(out, 'missing.pdf')
+            stdout  = io.StringIO()
+            with mock.patch.object(make_app.APP, 'readme_pdf', missing):
+                with contextlib.redirect_stdout(stdout):
+                    make_apps.main(['--out', out])
+            self.assertEqual(os.listdir(out), ['XtalX Monitor.app'])
+            self.assertIn('without its README', stdout.getvalue())
 
     def test_prefers_arm64(self):
         # A bundle whose executable is a script has no architectures of its

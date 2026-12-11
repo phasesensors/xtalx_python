@@ -1,6 +1,6 @@
 # Copyright (c) 2021-2024 by Phase Advanced Sensor Systems Corp.
 MODULE      := xtalx
-MODULE_VERS := 1.5.6
+MODULE_VERS := 1.5.7
 MODULE_DEPS :=
 MODULES := \
 	setup.cfg \
@@ -33,6 +33,12 @@ MODULES := \
 	xtalx/tools/z_sensor/*.py
 PYTHON := python3
 
+# Each app's README.md, rendered as resources/README.pdf for the package.
+# scripts/md2pdf.py needs markdown-it-py and PySide6's QtWebEngine, which
+# only the machine building the package needs.
+DOCS := \
+	xtalx/tools/p_sensor/xtalx_monitor_app/resources/README.pdf
+
 FLAKE_MODULES := xtalx tests
 LINT_MODULES  := xtalx tests
 WHEEL_PATH    := dist/$(MODULE)-$(MODULE_VERS)-py3-none-any.whl
@@ -43,7 +49,7 @@ all: test packages
 
 .PHONY: clean
 clean:
-	rm -rf dist $(MODULE).egg-info build
+	rm -rf dist $(MODULE).egg-info build $(DOCS)
 	find . -name "*.pyc" | xargs rm 2>/dev/null || true
 	find . -name __pycache__ | xargs rm -r 2>/dev/null || true
 
@@ -77,6 +83,12 @@ packages: $(WHEEL_PATH)
 publish: all
 	$(PYTHON) -m twine upload $(WHEEL_PATH) $(TGZ_PATH)
 
-$(WHEEL_PATH): $(MODULES) Makefile
+.PHONY: docs
+docs: $(DOCS)
+
+%/resources/README.pdf: %/README.md scripts/md2pdf.py
+	$(PYTHON) scripts/md2pdf.py $< $@
+
+$(WHEEL_PATH): $(MODULES) $(DOCS) Makefile
 	$(PYTHON) -m build
 	$(PYTHON) -m twine check $@
