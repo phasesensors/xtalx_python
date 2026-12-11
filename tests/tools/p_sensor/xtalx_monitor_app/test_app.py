@@ -235,6 +235,22 @@ class TestMainWindow(unittest.TestCase):
         self.assertEqual(pressures(),
                          [before[0], '101.0000', '\N{EN DASH}'])
 
+    def test_pressures_repainted_before_plots(self):
+        # The sensor list's pressures are repainted before the plots ask
+        # for a paint, so the two aren't repainted together.
+        w     = self.make_window(nsensors=2, fake_support=True)
+        calls = mock.Mock()
+        with mock.patch.object(w.plots, 'append', calls.append), \
+                mock.patch.object(w.plots, 'update_readout',
+                                  calls.update_readout), \
+                mock.patch.object(w.plots, 'tick', calls.tick), \
+                mock.patch.object(w.sensors, 'repaint_pressures',
+                                  calls.repaint_pressures):
+            w._update()
+        self.assertEqual([c[0] for c in calls.mock_calls],
+                         ['append', 'append', 'repaint_pressures',
+                          'update_readout', 'tick'])
+
     def test_diagnostics_summary(self):
         w = self.make_window(nsensors=2, fake_support=True, history_secs=10,
                              memory_limit=GB)

@@ -10,9 +10,10 @@ instead (see short_names()).
 import math
 import re
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QIcon,
-                           QPalette, QPixmap)
+from PySide6.QtCore import (QEvent, QPoint, QRect, QSignalBlocker, QSize,
+                            Qt, Signal)
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QIcon, QPainter,
+                           QPalette, QPixmap, QRegion)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
                                QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QStyle, QStyledItemDelegate,
@@ -42,6 +43,21 @@ SHORT_DIGITS = 3
 # How much of the highlight colour a selected disconnected sensor's row
 # gets, blended into the list's background.
 LIGHT_HIGHLIGHT = 0.3
+
+# The palette colours a row's cached pixmap depends on (see
+# QuickCheckDelegate.row_pixmap()).
+ROW_COLOR_ROLES = (
+    QPalette.ColorRole.Base,
+    QPalette.ColorRole.AlternateBase,
+    QPalette.ColorRole.Text,
+    QPalette.ColorRole.Highlight,
+    QPalette.ColorRole.HighlightedText,
+    QPalette.ColorRole.Accent,
+    QPalette.ColorRole.Window,
+    QPalette.ColorRole.WindowText,
+    QPalette.ColorRole.Button,
+    QPalette.ColorRole.ButtonText,
+)
 
 CHECK_STATES = {
     model.SHOW_NONE: Qt.CheckState.Unchecked,
@@ -194,18 +210,29 @@ class QuickCheckDelegate(QStyledItemDelegate):
     pressure, so that every row switches at once, whatever its name and
     pressure, and names don't switch back and forth as pressures change.
     A row whose name is short or elided gives it in full as its tooltip.
+
+    The style's part of each row (its background, check box, swatch and
+    name) is drawn once and kept as a pixmap, which is drawn again until
+    something it shows changes; only the pressure is drawn each time.  On
+    macOS the style draws check boxes with AppKit, which is slow, and rows
+    repaint whenever their pressures change.
     '''
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.full_width = 0
+        self.full_width  = 0
+        # Each row's (key, pixmap), by row number; see row_pixmap().
+        self.row_pixmaps = {}
 
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
         if not index.data(DISCONNECTED_ROLE):
             return
+        # The grey the palette has now, which dark mode changes, for the
+        # name and pressure in every state.
         pal  = option.palette
         grey = pal.color(QPalette.ColorGroup.Disabled,
                          QPalette.ColorRole.Text)
+        pal.setColor(QPalette.ColorRole.Text, grey)
         pal.setColor(QPalette.ColorGroup.Active, QPalette.ColorRole.Highlight,
                      blend(pal.color(QPalette.ColorGroup.Active,
                                      QPalette.ColorRole.Highlight),
@@ -236,18 +263,20 @@ class QuickCheckDelegate(QStyledItemDelegate):
             QStyle.SubElement.SE_ItemViewItemText, option,
             option.widget).adjusted(margin, 0, -margin, 0)
 
-    def row_layout(self, option):
+    def row_layout(self, option, value=None):
         '''
         Returns (name, pressure, rect) for a row whose style option,
         option, has been initialised by initStyleOption(): the name to draw,
         elided if needed, and the pressure to draw in rect, right-aligned,
-        or None if there is no room for it (or no pressure).
+        or None if there is no room for it (or no pressure).  The pressure
+        is the row's own, or the text value if given.
         '''
         index  = option.index
         short  = option.rect.width() < self.full_width
         name   = index.data(SHORT_NAME_ROLE if short else
                             Qt.ItemDataRole.DisplayRole) or ''
-        value  = index.data(PRESSURE_ROLE)
+        if value is None:
+            value = index.data(PRESSURE_ROLE)
         rect   = self.text_rect(option)
         room   = rect.width()
         if value:
@@ -292,27 +321,74 @@ class QuickCheckDelegate(QStyledItemDelegate):
         size.setWidth(0)
         return size
 
+    @staticmethod
+    def _color_group(option):
+        '''
+        Returns the palette's colour group the style draws a row in, for
+        the style option option.
+        '''
+        S = QStyle.StateFlag
+        if not option.state & S.State_Enabled:
+            return QPalette.ColorGroup.Disabled
+        if option.state & S.State_Active:
+            return QPalette.ColorGroup.Active
+        return QPalette.ColorGroup.Inactive
+
+    def row_pixmap(self, painter, option):
+        '''
+        Returns a pixmap of the row whose style option is option, as the
+        style draws it on the list's background, at the device pixel ratio
+        of painter's device.  It is kept for the row and returned again
+        while everything it depends on stays the same: the row's size, its
+        state and text, the palette's colours (which change with dark mode
+        and the accent colour) and the device pixel ratio.
+        '''
+        vp    = option.widget.viewport()
+        bg    = vp.palette().color(vp.backgroundRole())
+        # The device painted on, which painter.device() isn't when a
+        # widget is rendered elsewhere, as by QWidget.render().
+        dpr   = painter.paintEngine().paintDevice().devicePixelRatio()
+        pal   = option.palette
+        group = self._color_group(option)
+        style = self._style(option)
+        key   = (option.rect.width(), option.rect.height(), dpr,
+                 option.state, option.features, option.checkState,
+                 option.text, option.icon.cacheKey(),
+                 option.decorationSize.toTuple(), option.font.key(),
+                 bg.rgba(), id(style), QApplication.styleHints().colorScheme(),
+                 tuple(pal.color(group, r).rgba() for r in ROW_COLOR_ROLES))
+        row    = option.index.row()
+        cached = self.row_pixmaps.get(row)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+
+        size = option.rect.size()
+        pm   = QPixmap(round(size.width() * dpr), round(size.height() * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(bg)
+        opt      = QStyleOptionViewItem(option)
+        opt.rect = QRect(QPoint(0, 0), size)
+        p        = QPainter(pm)
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, p,
+                          opt.widget)
+        p.end()
+        self.row_pixmaps[row] = (key, pm)
+        return pm
+
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         name, value, rect = self.row_layout(opt)
         opt.text = name
-        style    = self._style(opt)
-        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt,
-                          painter, opt.widget)
+        painter.drawPixmap(opt.rect.topLeft(), self.row_pixmap(painter, opt))
         if value is None:
             return
 
         # The colour the style draws the name in.
-        S = QStyle.StateFlag
-        if not opt.state & S.State_Enabled:
-            group = QPalette.ColorGroup.Disabled
-        elif opt.state & S.State_Active:
-            group = QPalette.ColorGroup.Active
-        else:
-            group = QPalette.ColorGroup.Inactive
-        role = (QPalette.ColorRole.HighlightedText
-                if opt.state & S.State_Selected else QPalette.ColorRole.Text)
+        group = self._color_group(opt)
+        role  = (QPalette.ColorRole.HighlightedText
+                 if opt.state & QStyle.StateFlag.State_Selected else
+                 QPalette.ColorRole.Text)
         painter.save()
         painter.setPen(opt.palette.color(group, role))
         painter.setFont(pressure_font(opt.font))
@@ -369,6 +445,9 @@ class SensorListPanel(QWidget):
     def __init__(self, parent=None, can_add=True):
         super().__init__(parent)
         self.items = {}
+        # The pressures changed since repaint_pressures(), in the list's
+        # viewport.
+        self.pressure_region = QRegion()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -589,26 +668,69 @@ class SensorListPanel(QWidget):
         '''
         item = self.items[entry]
         item.setData(DISCONNECTED_ROLE, not connected)
-        if connected:
-            item.setData(Qt.ItemDataRole.ForegroundRole, None)
-        else:
-            item.setForeground(QBrush(self.palette().color(
-                self.palette().ColorGroup.Disabled,
-                self.palette().ColorRole.Text)))
         if not connected and entry.error is not None:
             item.setToolTip('Departed: %s' % entry.error)
         else:
             item.setToolTip('')
 
+    def _pressure_rect(self, item, old, new):
+        '''
+        Returns the part of item's row, in viewport coordinates, to repaint
+        when its pressure changes from the text old to new: from the left
+        of the wider of the two, to clear the old, to the row's right edge.
+        The name beside them stays as it is, as the list is wide enough for
+        any name beside the widest pressure expected (see sizeHint() and
+        minimumSizeHint()); should a wider pressure change it after all,
+        the whole row.
+        '''
+        lw   = self.list
+        dlg  = lw.itemDelegate()
+        row  = lw.visualItemRect(item)
+        opt  = QStyleOptionViewItem()
+        lw.initViewItemOption(opt)
+        opt.rect = row
+        dlg.initStyleOption(opt, lw.indexFromItem(item))
+        font = pressure_font(opt.font)
+        ow   = text_width(font, old)
+        nw   = text_width(font, new)
+        if ow != nw and (dlg.row_layout(opt, old)[0] !=
+                         dlg.row_layout(opt, new)[0]):
+            return row
+        # With a little room on the left, for antialiasing.
+        left = max(dlg.text_rect(opt).right() + 1 - max(ow, nw) - 2,
+                   row.left())
+        return QRect(left, row.top(), row.right() + 1 - left, row.height())
+
     def set_pressure(self, entry, psi):
         '''
         Shows psi as the sensor's latest pressure (see format_pressure()).
-        The row is redrawn only if its text changes.
+        Only if its text changes is anything repainted, and then only the
+        pressure if the name stays as it is (see _pressure_rect()).
         '''
         item = self.items[entry]
         text = format_pressure(psi)
-        if item.data(PRESSURE_ROLE) != text:
+        old  = item.data(PRESSURE_ROLE)
+        if old == text:
+            return
+        # Without dataChanged: the list would repaint every row for it.
+        with QSignalBlocker(self.list.model()):
             item.setData(PRESSURE_ROLE, text)
+        rect = self._pressure_rect(item, old, text)
+        self.pressure_region += rect
+        self.list.viewport().update(rect)
+
+    def repaint_pressures(self):
+        '''
+        Repaints the pressures set_pressure() has changed since the last
+        call now, rather than when the event loop next repaints the
+        window.  When the window's OpenGL widgets, its plots, repaint along
+        with any other widget, Qt also repaints their whole area in the
+        window's raster backing store, and uploads it all to the GPU again;
+        repainting the pressures on their own keeps that small.
+        '''
+        if not self.pressure_region.isEmpty():
+            self.list.viewport().repaint(self.pressure_region)
+            self.pressure_region = QRegion()
 
     def selected_entry(self):
         items = self.list.selectedItems()
@@ -639,5 +761,10 @@ class SensorListPanel(QWidget):
         self._update_show_all()
 
     def _update_show_all(self):
-        state = model.show_all_state(e.visible for e in self.items)
-        self.show_all.setCheckState(CHECK_STATES[state])
+        # Only if it changes: setCheckState() repaints the checkbox even
+        # when it doesn't, and this runs on every item change, pressures
+        # included.
+        state = CHECK_STATES[model.show_all_state(e.visible
+                                                  for e in self.items)]
+        if self.show_all.checkState() != state:
+            self.show_all.setCheckState(state)

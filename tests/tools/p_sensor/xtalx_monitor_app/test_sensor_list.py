@@ -6,7 +6,7 @@ from unittest import mock
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QHelpEvent, QImage,
-                           QMouseEvent, QPalette)
+                           QMouseEvent, QPainter, QPalette)
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import sensor_list
@@ -15,7 +15,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     SHORT_NAME_ROLE, WIDEST_NAME, WIDEST_PRESSURE, SensorListPanel, blend,
     format_pressure, pressure_font, short_names, text_width)
 
-from .qt_app import get_app
+from .qt_app import PaintRecorder, get_app
 
 
 class Entry:
@@ -180,6 +180,38 @@ class TestDisconnectedHighlight(unittest.TestCase):
         self.assertEqual(pal.color(I, HT), grey)
         self.assertEqual(pal.color(I, HL), base.color(I, HL))
 
+    def test_grey_follows_palette(self):
+        # A disconnected sensor's name and pressure are in the palette's
+        # grey as it is when drawn, not as it was when the sensor departed:
+        # switching between light and dark mode changes it.
+        self.panel.set_pressure(self.entries[1], 14.69594)
+        self.panel.set_connected(self.entries[1], False)
+        lw   = self.panel.list
+        pal  = QPalette(lw.palette())
+        grey = QColor('#00a000')
+        pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text,
+                     grey)
+        lw.setPalette(pal)
+        pal = self.option(1)
+        for group in (QPalette.ColorGroup.Active,
+                      QPalette.ColorGroup.Inactive):
+            self.assertEqual(pal.color(group, QPalette.ColorRole.Text), grey)
+
+        opt = QStyleOptionViewItem()
+        lw.initViewItemOption(opt)
+        opt.rect = QRect(0, 0, 300, 20)
+        img = QImage(opt.rect.size(), QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.white)
+        p   = QPainter(img)
+        lw.itemDelegate().paint(p, opt, lw.model().index(1, 0))
+        p.end()
+        greys = [x for x in range(img.width()) for y in range(img.height())
+                 if img.pixelColor(x, y) == grey]
+        # In both the name, on the left, and the pressure, on the right.
+        self.assertTrue(greys)
+        self.assertLess(min(greys), 150)
+        self.assertGreater(max(greys), 150)
+
 
 class TestFormatPressure(unittest.TestCase):
     def test_values(self):
@@ -224,17 +256,13 @@ class TestPressure(unittest.TestCase):
         self.panel.set_pressure(self.entries[1], 1234.56789)
         self.assertEqual([self.pressure(r) for r in (0, 1)],
                          ['', '1234.5679'])
-        self.assertEqual(self.changed, [1])
         self.panel.set_pressure(self.entries[0], math.nan)
         self.assertEqual(self.pressure(0), '\N{EN DASH}')
-        self.assertEqual(self.changed, [1, 0])
 
-    def test_redrawn_only_if_changed(self):
+    def test_no_data_changed(self):
+        # The list would repaint every row for it (see TestRepaints).
         self.panel.set_pressure(self.entries[0], 14.69594)
-        self.panel.set_pressure(self.entries[0], 14.69591)
-        self.assertEqual(self.changed, [0])
-        self.panel.set_pressure(self.entries[0], 14.69599)
-        self.assertEqual(self.changed, [0, 0])
+        self.assertEqual(self.changed, [])
 
     def test_kept_when_disconnected(self):
         self.panel.set_pressure(self.entries[0], 14.69594)
@@ -368,6 +396,197 @@ class TestPressure(unittest.TestCase):
             img = self.render()
             self.assertNotEqual(img, blank)
             blank = img
+
+
+class TestRepaints(unittest.TestCase):
+    def setUp(self):
+        self.app   = get_app()
+        self.panel = SensorListPanel()
+        self.panel.resize(300, 200)
+        self.addCleanup(self.panel.deleteLater)
+        self.addCleanup(self.panel.close)
+        self.entries = [Entry('XHTISS-2-1000516'), Entry('XHTISS-2-1000517')]
+        for e in self.entries:
+            self.panel.add_entry(e)
+        self.panel.show()
+        self.settle()
+        self.paints = PaintRecorder()
+
+    def settle(self):
+        # Twice, for work the list does from a zero timer.
+        self.app.processEvents()
+        self.app.processEvents()
+
+    def test_show_all_left_alone(self):
+        # A new pressure doesn't repaint the "show all" checkbox.
+        self.paints.watch(self.panel.show_all)
+        self.panel.set_pressure(self.entries[0], 14.69594)
+        self.settle()
+        self.assertEqual(self.paints.regions[self.panel.show_all], [])
+
+    def repainted(self, entry, psi):
+        '''
+        Sets entry's pressure to psi, and returns the bounding rectangle
+        of the list's repaints that follow, or None if there were none.
+        '''
+        vp = self.panel.list.viewport()
+        self.paints.watch(vp)
+        self.panel.set_pressure(entry, psi)
+        self.settle()
+        rect = None
+        for region in self.paints.regions[vp]:
+            br   = region.boundingRect()
+            rect = br if rect is None else rect.united(br)
+        return rect
+
+    def test_repaints_pressure(self):
+        # A new pressure as wide as the last repaints only the pressure, at
+        # the row's right.
+        lw  = self.panel.list
+        e   = self.entries[1]
+        row = lw.visualItemRect(self.panel.items[e])
+        self.repainted(e, 14.69594)
+        rect = self.repainted(e, 14.71234)
+        self.assertEqual((rect.top(), rect.height(), rect.right()),
+                         (row.top(), row.height(), row.right()))
+        opt  = self.panel._row_option()
+        text = lw.itemDelegate().text_rect(opt)
+        vw   = text_width(pressure_font(opt.font), '14.7123')
+        self.assertLess(rect.width(), vw + 8)
+        self.assertGreaterEqual(rect.left(), text.right() + 1 - vw - 4)
+
+        # The same text repaints nothing.
+        self.assertIsNone(self.repainted(e, 14.71231))
+
+    def test_repaints_wider(self):
+        # A pressure wider or narrower than the last repaints from the
+        # wider of the two, to clear the old, to the row's right.
+        lw   = self.panel.list
+        e    = self.entries[0]
+        row  = lw.visualItemRect(self.panel.items[e])
+        opt  = self.panel._row_option()
+        text = lw.itemDelegate().text_rect(opt)
+        font = pressure_font(opt.font)
+        self.repainted(e, 9.99994)
+        for psi, wider in ((10.00004, '10.0000'), (math.nan, '10.0000'),
+                           (9.99994, '9.9999')):
+            rect = self.repainted(e, psi)
+            vw   = text_width(font, wider)
+            self.assertEqual((rect.top(), rect.height(), rect.right()),
+                             (row.top(), row.height(), row.right()))
+            self.assertLessEqual(rect.left(), text.right() + 1 - vw)
+            self.assertGreaterEqual(rect.left(), text.right() + 1 - vw - 4)
+
+    def test_repaints_row(self):
+        # In the narrowest list, a pressure wider than the widest expected
+        # elides the short name beside it, so it repaints the whole row, and
+        # so does the next, which doesn't.
+        self.panel.resize(self.panel.minimumSizeHint().width(), 200)
+        self.settle()
+        lw   = self.panel.list
+        e    = self.entries[0]
+        item = self.panel.items[e]
+        row  = lw.visualItemRect(item)
+        self.repainted(e, 14.69594)
+        self.assertEqual(self.repainted(e, 123456.7), row)
+        opt = QStyleOptionViewItem()
+        lw.initViewItemOption(opt)
+        opt.rect = row
+        lw.itemDelegate().initStyleOption(opt, lw.indexFromItem(item))
+        name, value, _ = lw.itemDelegate().row_layout(opt)
+        self.assertEqual(value, '123456.7000')
+        self.assertNotEqual(name, item.data(SHORT_NAME_ROLE))
+        self.assertEqual(self.repainted(e, 14.69594), row)
+
+    def test_repaint_pressures(self):
+        # The pressures changed are repainted at once, without the event
+        # loop, and only once.
+        vp = self.panel.list.viewport()
+        self.paints.watch(vp)
+        self.panel.repaint_pressures()
+        self.assertEqual(self.paints.regions[vp], [])
+        for e in self.entries:
+            self.panel.set_pressure(e, 14.69594)
+        self.panel.repaint_pressures()
+        rows = [self.panel.list.visualItemRect(self.panel.items[e])
+                for e in self.entries]
+        rects = [r.boundingRect() for r in self.paints.regions[vp]]
+        self.assertEqual(len(rects), 1)
+        both = rows[0].united(rows[1])
+        self.assertEqual((rects[0].top(), rects[0].bottom(), rects[0].right()),
+                         (both.top(), both.bottom(), both.right()))
+        self.assertGreater(rects[0].left(), both.left())
+        self.settle()
+        self.panel.repaint_pressures()
+        self.assertEqual(len(self.paints.regions[vp]), 1)
+
+    def pixmaps(self):
+        '''
+        Repaints the list, and returns the cache keys of the pixmaps its
+        rows were drawn from, by row.
+        '''
+        self.panel.list.viewport().update()
+        self.settle()
+        return {row: pm.cacheKey() for row, (_, pm) in
+                self.panel.list.itemDelegate().row_pixmaps.items()}
+
+    def test_row_pixmaps_kept(self):
+        # A new pressure is drawn over the row's pixmap; the style doesn't
+        # draw the row again.
+        before = self.pixmaps()
+        self.assertEqual(sorted(before), [0, 1])
+        style = type(self.panel.list.style())
+        with mock.patch.object(style, 'drawControl') as draw:
+            self.panel.set_pressure(self.entries[0], 14.69594)
+            self.assertEqual(self.pixmaps(), before)
+            draw.assert_not_called()
+
+    def test_row_pixmaps_redrawn(self):
+        # The style draws a row again when anything it draws changes.
+        before = self.pixmaps()
+        self.panel.list.setCurrentRow(1)
+        after = self.pixmaps()
+        self.assertEqual(after[0], before[0])
+        self.assertNotEqual(after[1], before[1])
+
+        before = after
+        self.panel.set_connected(self.entries[0], False)
+        after = self.pixmaps()
+        self.assertNotEqual(after[0], before[0])
+        self.assertEqual(after[1], before[1])
+
+        before = after
+        self.panel.items[self.entries[1]].setCheckState(
+            Qt.CheckState.Unchecked)
+        after = self.pixmaps()
+        self.assertEqual(after[0], before[0])
+        self.assertNotEqual(after[1], before[1])
+
+        # A narrower row, whose name is short.
+        before = after
+        self.panel.resize(150, 200)
+        after = self.pixmaps()
+        self.assertNotEqual(after, before)
+
+        # A palette change, as dark mode makes.
+        before = after
+        pal = QPalette(self.panel.list.palette())
+        pal.setColor(QPalette.ColorRole.Base, QColor('#202020'))
+        self.panel.list.setPalette(pal)
+        after = self.pixmaps()
+        self.assertNotEqual(after[0], before[0])
+        self.assertNotEqual(after[1], before[1])
+
+    def test_row_pixmaps_dpr(self):
+        # A pixmap is drawn at the painter's device pixel ratio.
+        lw  = self.panel.list
+        img = QImage(lw.viewport().size() * 2, QImage.Format.Format_ARGB32)
+        for dpr in (1, 2, 1):
+            img.setDevicePixelRatio(dpr)
+            lw.viewport().render(img)
+            pixmaps = lw.itemDelegate().row_pixmaps
+            self.assertEqual({pm.devicePixelRatio()
+                              for _, pm in pixmaps.values()}, {dpr})
 
 
 class TestShortNames(unittest.TestCase):
