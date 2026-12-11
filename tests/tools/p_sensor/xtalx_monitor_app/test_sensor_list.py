@@ -6,7 +6,7 @@ from unittest import mock
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QHelpEvent, QImage,
-                           QMouseEvent, QPalette)
+                           QMouseEvent, QPainter, QPalette)
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import sensor_list
@@ -179,6 +179,39 @@ class TestDisconnectedHighlight(unittest.TestCase):
         self.assertEqual(pal.color(A, HT), grey)
         self.assertEqual(pal.color(I, HT), grey)
         self.assertEqual(pal.color(I, HL), base.color(I, HL))
+
+    @unittest.expectedFailure
+    def test_grey_follows_palette(self):
+        # A disconnected sensor's name and pressure are in the palette's
+        # grey as it is when drawn, not as it was when the sensor departed:
+        # switching between light and dark mode changes it.
+        self.panel.set_pressure(self.entries[1], 14.69594)
+        self.panel.set_connected(self.entries[1], False)
+        lw   = self.panel.list
+        pal  = QPalette(lw.palette())
+        grey = QColor('#00a000')
+        pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text,
+                     grey)
+        lw.setPalette(pal)
+        pal = self.option(1)
+        for group in (QPalette.ColorGroup.Active,
+                      QPalette.ColorGroup.Inactive):
+            self.assertEqual(pal.color(group, QPalette.ColorRole.Text), grey)
+
+        opt = QStyleOptionViewItem()
+        lw.initViewItemOption(opt)
+        opt.rect = QRect(0, 0, 300, 20)
+        img = QImage(opt.rect.size(), QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.white)
+        p   = QPainter(img)
+        lw.itemDelegate().paint(p, opt, lw.model().index(1, 0))
+        p.end()
+        greys = [x for x in range(img.width()) for y in range(img.height())
+                 if img.pixelColor(x, y) == grey]
+        # In both the name, on the left, and the pressure, on the right.
+        self.assertTrue(greys)
+        self.assertLess(min(greys), 150)
+        self.assertGreater(max(greys), 150)
 
 
 class TestFormatPressure(unittest.TestCase):
