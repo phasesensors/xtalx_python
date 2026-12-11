@@ -12,7 +12,7 @@ import re
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QIcon,
-                           QPalette, QPixmap)
+                           QPainter, QPalette, QPixmap)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
                                QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QStyle, QStyledItemDelegate,
@@ -42,6 +42,21 @@ SHORT_DIGITS = 3
 # How much of the highlight colour a selected disconnected sensor's row
 # gets, blended into the list's background.
 LIGHT_HIGHLIGHT = 0.3
+
+# The palette colours a row's cached pixmap depends on (see
+# QuickCheckDelegate.row_pixmap()).
+ROW_COLOR_ROLES = (
+    QPalette.ColorRole.Base,
+    QPalette.ColorRole.AlternateBase,
+    QPalette.ColorRole.Text,
+    QPalette.ColorRole.Highlight,
+    QPalette.ColorRole.HighlightedText,
+    QPalette.ColorRole.Accent,
+    QPalette.ColorRole.Window,
+    QPalette.ColorRole.WindowText,
+    QPalette.ColorRole.Button,
+    QPalette.ColorRole.ButtonText,
+)
 
 CHECK_STATES = {
     model.SHOW_NONE: Qt.CheckState.Unchecked,
@@ -194,10 +209,18 @@ class QuickCheckDelegate(QStyledItemDelegate):
     pressure, so that every row switches at once, whatever its name and
     pressure, and names don't switch back and forth as pressures change.
     A row whose name is short or elided gives it in full as its tooltip.
+
+    The style's part of each row (its background, check box, swatch and
+    name) is drawn once and kept as a pixmap, which is drawn again until
+    something it shows changes; only the pressure is drawn each time.  On
+    macOS the style draws check boxes with AppKit, which is slow, and rows
+    repaint whenever their pressures change.
     '''
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.full_width = 0
+        self.full_width  = 0
+        # Each row's (key, pixmap), by row number; see row_pixmap().
+        self.row_pixmaps = {}
 
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
@@ -305,14 +328,53 @@ class QuickCheckDelegate(QStyledItemDelegate):
             return QPalette.ColorGroup.Active
         return QPalette.ColorGroup.Inactive
 
+    def row_pixmap(self, painter, option):
+        '''
+        Returns a pixmap of the row whose style option is option, as the
+        style draws it on the list's background, at the device pixel ratio
+        of painter's device.  It is kept for the row and returned again
+        while everything it depends on stays the same: the row's size, its
+        state and text, the palette's colours (which change with dark mode
+        and the accent colour) and the device pixel ratio.
+        '''
+        vp    = option.widget.viewport()
+        bg    = vp.palette().color(vp.backgroundRole())
+        # The device painted on, which painter.device() isn't when a
+        # widget is rendered elsewhere, as by QWidget.render().
+        dpr   = painter.paintEngine().paintDevice().devicePixelRatio()
+        pal   = option.palette
+        group = self._color_group(option)
+        style = self._style(option)
+        key   = (option.rect.width(), option.rect.height(), dpr,
+                 option.state, option.features, option.checkState,
+                 option.text, option.icon.cacheKey(),
+                 option.decorationSize.toTuple(), option.font.key(),
+                 bg.rgba(), id(style), QApplication.styleHints().colorScheme(),
+                 tuple(pal.color(group, r).rgba() for r in ROW_COLOR_ROLES))
+        row    = option.index.row()
+        cached = self.row_pixmaps.get(row)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+
+        size = option.rect.size()
+        pm   = QPixmap(round(size.width() * dpr), round(size.height() * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(bg)
+        opt      = QStyleOptionViewItem(option)
+        opt.rect = QRect(QPoint(0, 0), size)
+        p        = QPainter(pm)
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, p,
+                          opt.widget)
+        p.end()
+        self.row_pixmaps[row] = (key, pm)
+        return pm
+
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         name, value, rect = self.row_layout(opt)
         opt.text = name
-        style    = self._style(opt)
-        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt,
-                          painter, opt.widget)
+        painter.drawPixmap(opt.rect.topLeft(), self.row_pixmap(painter, opt))
         if value is None:
             return
 

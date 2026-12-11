@@ -396,6 +396,74 @@ class TestRepaints(unittest.TestCase):
         self.settle()
         self.assertEqual(self.paints.regions[self.panel.show_all], [])
 
+    def pixmaps(self):
+        '''
+        Repaints the list, and returns the cache keys of the pixmaps its
+        rows were drawn from, by row.
+        '''
+        self.panel.list.viewport().update()
+        self.settle()
+        return {row: pm.cacheKey() for row, (_, pm) in
+                self.panel.list.itemDelegate().row_pixmaps.items()}
+
+    def test_row_pixmaps_kept(self):
+        # A new pressure is drawn over the row's pixmap; the style doesn't
+        # draw the row again.
+        before = self.pixmaps()
+        self.assertEqual(sorted(before), [0, 1])
+        style = type(self.panel.list.style())
+        with mock.patch.object(style, 'drawControl') as draw:
+            self.panel.set_pressure(self.entries[0], 14.69594)
+            self.assertEqual(self.pixmaps(), before)
+            draw.assert_not_called()
+
+    def test_row_pixmaps_redrawn(self):
+        # The style draws a row again when anything it draws changes.
+        before = self.pixmaps()
+        self.panel.list.setCurrentRow(1)
+        after = self.pixmaps()
+        self.assertEqual(after[0], before[0])
+        self.assertNotEqual(after[1], before[1])
+
+        before = after
+        self.panel.set_connected(self.entries[0], False)
+        after = self.pixmaps()
+        self.assertNotEqual(after[0], before[0])
+        self.assertEqual(after[1], before[1])
+
+        before = after
+        self.panel.items[self.entries[1]].setCheckState(
+            Qt.CheckState.Unchecked)
+        after = self.pixmaps()
+        self.assertEqual(after[0], before[0])
+        self.assertNotEqual(after[1], before[1])
+
+        # A narrower row, whose name is short.
+        before = after
+        self.panel.resize(150, 200)
+        after = self.pixmaps()
+        self.assertNotEqual(after, before)
+
+        # A palette change, as dark mode makes.
+        before = after
+        pal = QPalette(self.panel.list.palette())
+        pal.setColor(QPalette.ColorRole.Base, QColor('#202020'))
+        self.panel.list.setPalette(pal)
+        after = self.pixmaps()
+        self.assertNotEqual(after[0], before[0])
+        self.assertNotEqual(after[1], before[1])
+
+    def test_row_pixmaps_dpr(self):
+        # A pixmap is drawn at the painter's device pixel ratio.
+        lw  = self.panel.list
+        img = QImage(lw.viewport().size() * 2, QImage.Format.Format_ARGB32)
+        for dpr in (1, 2, 1):
+            img.setDevicePixelRatio(dpr)
+            lw.viewport().render(img)
+            pixmaps = lw.itemDelegate().row_pixmaps
+            self.assertEqual({pm.devicePixelRatio()
+                              for _, pm in pixmaps.values()}, {dpr})
+
 
 class TestShortNames(unittest.TestCase):
     def test_low_order_digits(self):
