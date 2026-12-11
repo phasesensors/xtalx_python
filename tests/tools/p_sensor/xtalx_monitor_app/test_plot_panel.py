@@ -10,8 +10,8 @@ from glotlib2.sorted_x_series import SortedXSeries
 
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import History, Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import (
-    FOLLOW_PAD, FOLLOW_SECS, MouseReadout, PlotPanel, _fit_limits,
-    wall_time_text)
+    FOLLOW_PAD, FOLLOW_SECS, MODE_FREQS, MODE_VALUES, MouseReadout,
+    PlotPanel, _fit_limits, wall_time_text)
 from xtalx.tools.p_sensor.xtalx_monitor_app.tare import TARE_SECS
 
 from .qt_app import get_app
@@ -157,6 +157,46 @@ class TestPlotPanel(unittest.TestCase):
             self.assertView(set_y_lim.call_args.args, _fit_limits(10, 10.09))
             self.pp.set_visible(self.b, True)
             self.assertView(set_y_lim.call_args.args, _fit_limits(10, 20.09))
+
+    def assertSwitchShowsFitted(self, following):
+        '''
+        Switches to the frequency plots, which have been hidden while
+        following, still following or not, and checks that they show their
+        data fitted from the first frame: 50000 and 262000 Hz.
+        '''
+        top, bottom = self.pp.plots[MODE_FREQS]
+        with mock.patch.object(top, 'set_y_lim') as set_top, \
+                mock.patch.object(bottom, 'set_y_lim') as set_bottom:
+            self.pp.tick(9)
+            self.pp.following = following
+            self.pp.set_mode(MODE_FREQS)
+        for p, set_y_lim, f in ((top, set_top, 50000),
+                                (bottom, set_bottom, 262000)):
+            self.assertTrue(set_y_lim.called)
+            self.assertView(set_y_lim.call_args.args, _fit_limits(f, f))
+            self.assertView(self.pp.views[p], _fit_limits(f, f))
+
+    def test_switching_while_following_shows_fitted_plots(self):
+        self.assertSwitchShowsFitted(True)
+
+    def test_switching_after_following_shows_fitted_plots(self):
+        # Following stopped (say, the user panned) while the frequency
+        # plots were hidden.
+        self.assertSwitchShowsFitted(False)
+
+    def test_switching_keeps_bounds_left_unfollowed(self):
+        # Not following, a mode's plots return to the bounds they had when
+        # they were last shown, which the user may have zoomed to.
+        self.pp.set_mode(MODE_FREQS)
+        self.pp.tick(9)
+        self.pp.following = False
+        self.pp.set_mode(MODE_VALUES)
+        top, bottom = self.pp.plots[MODE_FREQS]
+        with mock.patch.object(top, 'set_y_lim') as set_top, \
+                mock.patch.object(bottom, 'set_y_lim') as set_bottom:
+            self.pp.set_mode(MODE_FREQS)
+        set_top.assert_not_called()
+        set_bottom.assert_not_called()
 
     def test_reloads_after_a_spill(self):
         # Appending while the history only grows; reloading once its older
