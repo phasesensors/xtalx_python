@@ -158,6 +158,30 @@ class TestPlotPanel(unittest.TestCase):
             self.pp.set_visible(self.b, True)
             self.assertView(set_y_lim.call_args.args, _fit_limits(10, 20.09))
 
+    @unittest.expectedFailure
+    def test_following_fits_only_shown_plots(self):
+        # Fitting the hidden plots would be wasted work: they're fitted
+        # when a mode switch shows them.
+        top, bottom = self.pp.plots[MODE_FREQS]
+        hidden      = {s for series in self.pp.series.values()
+                       for p, s in series.items() if p in (top, bottom)}
+        ranged      = []
+        y_range     = SortedXSeries.y_range
+
+        def spy(s, x0, x1):
+            ranged.append(s)
+            return y_range(s, x0, x1)
+
+        with mock.patch.object(SortedXSeries, 'y_range', spy), \
+                mock.patch.object(top, 'set_y_lim') as set_top, \
+                mock.patch.object(bottom, 'set_y_lim') as set_bottom:
+            self.pp.tick(9)
+            self.pp.set_visible(self.b, False)
+        self.assertTrue(ranged)
+        self.assertFalse(hidden.intersection(ranged))
+        set_top.assert_not_called()
+        set_bottom.assert_not_called()
+
     def assertSwitchShowsFitted(self, following):
         '''
         Switches to the frequency plots, which have been hidden while
