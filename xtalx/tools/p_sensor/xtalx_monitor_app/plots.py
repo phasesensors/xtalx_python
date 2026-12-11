@@ -125,7 +125,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     since the monitor started, either as converted values or as crystal
     frequencies.  The two modes are four plots, each mode's pair stacked on
     top of the other's; switching modes shows one pair and hides the other.
-    Every plot is kept up to date, so switching is instant, and each plot
+    Every plot holds all the data, so switching is instant, and each plot
     keeps its own vertical bounds.  All four share one time axis, so both
     modes always show the same time span.
 
@@ -135,7 +135,9 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     The plots follow the newest data, showing the last follow_secs seconds
     with a small gap after them (FOLLOW_PAD) and fitting the vertical axes
     to the visible data, until the user pans, zooms or snaps (space bar) a
-    plot.  Pressing F or Home follows again.
+    plot.  Pressing F or Home follows again.  Only the shown plots are
+    fitted; a mode switch fits the others as it shows them, if following
+    has moved on since they were hidden.
     Pressing V fits the vertical axis of the plot under the mouse to the
     data in the time span it shows, leaving the time span alone.
 
@@ -193,6 +195,10 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         self.views       = {}
         self.saved_views = {}
         self.anim_views  = {}
+
+        # The hidden plots that following has left unfitted (see
+        # _follow_fit()).
+        self.unfitted = set()
 
         # plots[mode] is that mode's (top, bottom) pair; specs maps each
         # plot to its PlotSpec.  all_plots[0]'s time axis is shared.
@@ -290,8 +296,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         change in the same frame.
         '''
         if self.following:
-            self._fit_y([p for p in self.all_plots
-                         if not self.tares[p].animating])
+            self._follow_fit()
 
     def _load(self, entry):
         '''
@@ -375,6 +380,12 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         self.mode = mode
         for p in self.plots[self.mode]:
             p.show()
+        # Following fits only the shown plots.  Fit the new ones to the
+        # data now, in the frame that shows them, if following has moved
+        # on while they were hidden.  A tare animation sets its plot's
+        # vertical bounds itself until it ends.
+        self._fit_y([p for p in self.plots[self.mode]
+                     if p in self.unfitted and not self.tares[p].animating])
         self.update_readout(self.readout)
 
     # Large readout.
@@ -437,18 +448,24 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
     def tick(self, t):
         '''
         Called after new data arrives; t is the current time.  If following,
-        moves the time span along and fits every plot's vertical axis, shown
-        or not, so a mode switch shows fitted plots too.
+        moves the time span along and fits the shown plots' vertical axes.
         '''
         if not self.following:
             return
         l, r = self._follow_x_limits(t)
         self.all_plots[0].set_x_lim(l, r)
+        self._follow_fit(l, r)
 
-        # A tare animation sets its plot's vertical bounds itself until it
-        # ends.
-        self._fit_y([p for p in self.all_plots
-                     if not self.tares[p].animating], l, r)
+    def _follow_fit(self, l=None, r=None):
+        '''
+        Fits the shown plots' vertical axes while following, as _fit_y()
+        does, except for those whose tare animation is setting their bounds
+        until it ends.  The hidden plots are left alone, to save the work,
+        and noted in unfitted for set_mode() to fit once they're shown.
+        '''
+        shown = self.visible_plots()
+        self.unfitted.update(p for p in self.all_plots if p not in shown)
+        self._fit_y([p for p in shown if not self.tares[p].animating], l, r)
 
     def _x_lim(self):
         x_axis = self.all_plots[0].x_axis
@@ -492,6 +509,7 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         if l is None:
             l, r = self._x_lim()
         for p in plots:
+            self.unfitted.discard(p)
             view = self._fit(p, self.tares[p].tared, l, r)
             if view is not None:
                 self.views[p] = view
