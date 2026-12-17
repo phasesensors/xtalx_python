@@ -197,7 +197,9 @@ class XHTISS:
         XHTISS sensors.  The _age_ms attribute, which is always present, tells
         us how long ago (from the sensor's perspective) the measurement was
         taken.  For firmware versions 0.9.2 and above, the _status attribute
-        encodes the status of the P and T oscillators.
+        encodes the status of the P and T oscillators.  If the adapter through
+        which we are talking to the sensor supports current monitoring, a
+        _current_amps attribute will be added to the returned Measurement.
         '''
         rsp = self.comms.read_full()
 
@@ -207,6 +209,8 @@ class XHTISS:
         m._age_ms = rsp.age_ms
         if self.fw_version >= 0x092:
             m._status = rsp.status
+        if isinstance(self.bus, xtalx.spi_adapter.SPIA):
+            m._current_amps = self.bus.measure_current()
         return m
 
     def yield_measurements(self, poll_interval_sec=None, **_kwargs):
@@ -231,8 +235,6 @@ class XHTISS:
                 raise
             if m._age_ms > 25:
                 continue
-            if isinstance(self.bus, xtalx.spi_adapter.SPIA):
-                m._current_amps = self.bus.measure_current()
 
             yield m
             time.sleep(poll_interval_sec)
