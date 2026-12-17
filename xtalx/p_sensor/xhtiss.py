@@ -3,8 +3,6 @@
 import time
 import logging
 
-import xtalx.spi_adapter
-
 from . import xhtiss_091
 from . import xhtiss_092
 from .xti import Measurement
@@ -209,7 +207,7 @@ class XHTISS:
         m._age_ms = rsp.age_ms
         if self.fw_version >= 0x092:
             m._status = rsp.status
-        if isinstance(self.bus, xtalx.spi_adapter.SPIA):
+        if self.bus.supports_measure_current():
             m._current_amps = self.bus.measure_current()
         return m
 
