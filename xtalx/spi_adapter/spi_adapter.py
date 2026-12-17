@@ -45,6 +45,9 @@ class SPIA(xtalx.usbcmd.Device):
     def __str__(self):
         return 'SPIA(%s)' % self.serial_num
 
+    def supports_measure_current(self):
+        return bool(self.features & Feature.CURRENT_MEASUREMENT)
+
     def set_vext(self, enabled):
         return self._exec_command(Opcode.SET_VEXT, [enabled])
 
@@ -53,7 +56,7 @@ class SPIA(xtalx.usbcmd.Device):
         return rsp.params[0]
 
     def measure_current(self):
-        if (self.features & Feature.CURRENT_MEASUREMENT) == 0:
+        if not self.supports_measure_current():
             return 0.0
 
         rsp, _ = self._exec_command(Opcode.MEASURE_CURRENT)
