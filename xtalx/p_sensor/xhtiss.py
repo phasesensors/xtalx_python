@@ -192,7 +192,12 @@ class XHTISS:
 
     def read_measurement(self):
         '''
-        Reads a single measurement from the sensor.
+        Reads a single measurement from the sensor.  Returns a standard
+        xti.Measurement object, with some extra attributes specific only to
+        XHTISS sensors.  The _age_ms attribute, which is always present, tells
+        us how long ago (from the sensor's perspective) the measurement was
+        taken.  For firmware versions 0.9.2 and above, the _status attribute
+        encodes the status of the P and T oscillators.
         '''
         rsp = self.comms.read_full()
 
