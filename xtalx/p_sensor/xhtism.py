@@ -141,6 +141,11 @@ class XHTISM:
         return cp if cp.is_valid() else None
 
     def read_measurement(self):
+        '''
+        Reads a single measurement from the sensor.  If the adapter through
+        which we are talking to the sensor supports current monitoring, a
+        _current_amps attribute will be added to the returned Measurement.
+        '''
         rsp = self.bus.read_holding_registers_binary(self.slave_addr, 0, 8)
 
         ft, fp = struct.unpack('<dd', rsp)
