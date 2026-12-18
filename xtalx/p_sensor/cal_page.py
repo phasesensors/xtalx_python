@@ -106,9 +106,6 @@ class CalPage(btype.Struct, endian='<'):
                     CalPage.get_field_end(name) > self.len):
                 return False
 
-        self.poly_psi.pack()
-        self.poly_temp.pack()
-
         data = self.pack()
         if checksum_xor32(data[:self.len]) != 0:
             return False
