@@ -88,7 +88,6 @@ class TestCalPage(unittest.TestCase):
 
         self.assertFalse(make_page(CalPage._EXPECTED_SIZE + 4, 0).is_valid())
 
-    @unittest.expectedFailure
     def test_too_short(self):
         '''
         A len that doesn't cover the features can't be valid, even though
@@ -98,7 +97,6 @@ class TestCalPage(unittest.TestCase):
             with self.subTest(length=length):
                 self.assertFalse(make_page(length, 0).is_valid())
 
-    @unittest.expectedFailure
     def test_unaligned(self):
         '''
         The checksum is a XOR of 32-bit words, so len must be a multiple
@@ -106,7 +104,6 @@ class TestCalPage(unittest.TestCase):
         '''
         self.assertFalse(make_page(350, 0).is_valid())
 
-    @unittest.expectedFailure
     def test_feature_past_len(self):
         '''
         A page can't claim a feature whose field lies past its len.

@@ -28,6 +28,15 @@ CAL_FEATURES = [{CAL_F0_REFCLK         : 'MCU refclk',
                 {},
                 ]
 
+# The field that each bit in features[0] says is present.
+# CAL_F0_COMP_STANDARD has no field.
+CAL_F0_FIELDS = {CAL_F0_REFCLK         : 'refclk_x10',
+                 CAL_F0_POLY_PSI       : 'poly_psi',
+                 CAL_F0_POLY_TEMP      : 'poly_temp',
+                 CAL_F0_REPORT_ID      : 'report_id',
+                 CAL_F0_OSC_STARTUP_MS : 'osc_startup_time_ms',
+                 }
+
 CAL_SIG = 0x4C414358
 
 
@@ -64,11 +73,38 @@ class CalPage(btype.Struct, endian='<'):
     def get_short_size():
         return CalPage._EXPECTED_SIZE - CalPage._TYPE_MAP['rsrv2']._N * 4
 
+    @staticmethod
+    def get_field_end(name):
+        '''
+        Returns the offset just past the named field.
+        '''
+        end = 0
+        for f in CalPage._FIELDS:
+            end += struct.calcsize('<' + f.typ._get_struct_format())
+            if f.name == name:
+                return end
+        raise KeyError(name)
+
     def is_valid(self):
+        '''
+        Returns True if the page has the right signature and a checksum
+        that is right over its len.  The len must be a multiple of 4, cover
+        at least the features and at most the whole page, and cover the
+        field of every feature the page claims.  Older pages are shorter
+        (344 bytes before the oscillator startup time) and newer ones may
+        be longer.
+        '''
         if self.sig != CAL_SIG:
             return False
-        if self.len > CalPage._EXPECTED_SIZE:
+        if self.len % 4 != 0:
             return False
+        if not (CalPage.get_field_end('features') <= self.len <=
+                CalPage._EXPECTED_SIZE):
+            return False
+        for bit, name in CAL_F0_FIELDS.items():
+            if (self.features[0] & bit and
+                    CalPage.get_field_end(name) > self.len):
+                return False
 
         self.poly_psi.pack()
         self.poly_temp.pack()
