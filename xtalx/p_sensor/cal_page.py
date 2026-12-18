@@ -79,7 +79,24 @@ class CalPage(btype.Struct, endian='<'):
 
         return True
 
-    def is_same(self, other):
+    def is_short_same(self, other):
+        '''
+        Returns True if the two pages match in the part that matters: at
+        least the first get_short_size() bytes, which are always written
+        to a sensor, and up to either page's len if that is longer, so
+        that fields from a newer page format that we don't recognize
+        still count.  Pages with different lens differ there anyway,
+        since len lies within the first get_short_size() bytes.
+        '''
+        n = min(max(CalPage.get_short_size(), self.len, other.len),
+                CalPage._EXPECTED_SIZE)
+        return self.pack()[:n] == other.pack()[:n]
+
+    def is_long_same(self, other):
+        '''
+        Returns True if the two pages match in all _EXPECTED_SIZE bytes,
+        including any junk after the part compared by is_short_same().
+        '''
         return self.pack() == other.pack()
 
     def get_refclk_x10(self):
