@@ -6,7 +6,6 @@ from xtalx.p_sensor.cal_page import CalPage
 
 
 class TestCalPage(unittest.TestCase):
-    @unittest.expectedFailure
     def test_little_endian(self):
         '''
         Calibration pages are stored on sensors, so they must pack

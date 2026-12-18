@@ -58,12 +58,12 @@ def subscript(v):
     return number_script(v, SUBSCRIPT)
 
 
-class PolyWindow(btype.Struct):
+class PolyWindow(btype.Struct, endian='<'):
     low     = btype.uint64_t(0xFFFFFFFFFFFFFFFF)
     high    = btype.uint64_t(0xFFFFFFFFFFFFFFFF)
 
 
-class PolyWindowDouble(btype.Struct):
+class PolyWindowDouble(btype.Struct, endian='<'):
     low     = btype.float64_t()
     high    = btype.float64_t()
 
@@ -72,7 +72,7 @@ def make_poly_bstruct(Nvars, Ncoefs):
     if (Nvars, Ncoefs) in TYPE_TABLE:
         return TYPE_TABLE[(Nvars, Ncoefs)]
 
-    class _Poly(btype.Struct):
+    class _Poly(btype.Struct, endian='<'):
         nvars   = btype.uint32_t(0xFFFFFFFF)
         order   = btype.uint32_t(0xFFFFFFFF)
         windows = btype.Array(PolyWindow(), Nvars)
@@ -86,7 +86,7 @@ def make_poly_bstruct_double(Nvars, Ncoefs):
     if (Nvars, Ncoefs) in TYPE_TABLE_DOUBLE:
         return TYPE_TABLE_DOUBLE[(Nvars, Ncoefs)]
 
-    class _Poly(btype.Struct):
+    class _Poly(btype.Struct, endian='<'):
         nvars   = btype.uint32_t()
         order   = btype.uint32_t()
         windows = btype.Array(PolyWindowDouble(), Nvars)

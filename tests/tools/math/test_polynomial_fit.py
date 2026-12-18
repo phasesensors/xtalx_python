@@ -12,7 +12,6 @@ class TestPolyStructs(unittest.TestCase):
     The polynomial structs are stored on sensors, so they must pack
     little-endian whatever the host's byte order.
     '''
-    @unittest.expectedFailure
     def test_little_endian(self):
         for cls in (PolyWindow, PolyWindowDouble, make_poly_bstruct(2, 25),
                     make_poly_bstruct(1, 5), make_poly_bstruct_double(1, 5)):

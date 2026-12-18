@@ -43,7 +43,7 @@ PolyPSI  = make_poly_bstruct(2, 25)
 PolyTemp = make_poly_bstruct(1, 5)
 
 
-class CalPage(btype.Struct):
+class CalPage(btype.Struct, endian='<'):
     # Ensure this section is a multiple of 8 bytes.
     sig                 = btype.uint32_t(0xFFFFFFFF)
     checksum_xor32      = btype.uint32_t(0xFFFFFFFF)
