@@ -74,6 +74,46 @@ class CalPage(btype.Struct, endian='<'):
         return CalPage._EXPECTED_SIZE - CalPage._TYPE_MAP['rsrv2']._N * 4
 
     @staticmethod
+    def get_transfer_size(length, unit):
+        '''
+        Returns how many bytes of a page whose len is length to read from or
+        write to a sensor that transfers unit bytes at a time: the short
+        part, or up to length if that is longer (a page from a newer
+        format), rounded up to a whole unit.  A length past the whole page
+        is clearly wrong, and gets just the short part.
+        '''
+        assert CalPage._EXPECTED_SIZE % unit == 0
+        n = CalPage.get_short_size()
+        if n < length <= CalPage._EXPECTED_SIZE:
+            n = length
+        return -(-n // unit) * unit
+
+    @staticmethod
+    def read_raw(read_unit, unit, errors=()):
+        '''
+        Reads a page from a sensor, where read_unit(offset) returns the unit
+        bytes at that offset in the page.  Reads the short part, and then
+        the rest of the page's len if that is longer.  Returns the whole
+        page's bytes, with 0xFF past what was read.
+
+        A sensor whose firmware holds only the short part fails a read past
+        it with one of errors.  The page is then returned as if only the
+        short part had been read, so with its longer len it fails
+        is_valid() and reads as no page at all, unless the bytes that
+        couldn't be read were all 0xFF anyway.
+        '''
+        short = CalPage.get_short_size()
+        pad   = b'\xff' * (CalPage._EXPECTED_SIZE - short)
+        data  = b''.join(read_unit(o) for o in range(0, short, unit))
+        n     = CalPage.get_transfer_size(CalPage.unpack(data + pad).len,
+                                          unit)
+        try:
+            data += b''.join(read_unit(o) for o in range(short, n, unit))
+        except errors:
+            data = data[:short]
+        return data + b'\xff' * (CalPage._EXPECTED_SIZE - len(data))
+
+    @staticmethod
     def get_field_end(name):
         '''
         Returns the offset just past the named field.
