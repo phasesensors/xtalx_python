@@ -146,7 +146,6 @@ class TestCalPageReaders(unittest.TestCase):
                 self.assertIsNone(s.read_valid_calibration_page())
                 self.assertEqual(fake.offsets, list(range(0, short, unit)))
 
-    @unittest.expectedFailure
     def test_longer_page(self):
         '''
         A page from a newer format, with a longer len, is read up to its

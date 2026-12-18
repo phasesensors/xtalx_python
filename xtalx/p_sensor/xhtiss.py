@@ -159,17 +159,29 @@ class XHTISS:
         data = bytes([t_c, p_c, sample_ms & 0xFF, (sample_ms >> 8) & 0xFF])
         self.comms._set_nvstore(0xC0EF, data)
 
+    def _read_cal_page_unit(self, offset):
+        '''
+        Reads the 4 bytes at offset in the calibration page.  Past the short
+        part, which the firmware may not hold, it also checks the read's
+        status, which the SPI protocol reports only afterwards, and raises
+        PrevCommandUnrecognizedError if the sensor failed it.
+        '''
+        data = self.comms._get_nvstore(0x2000 + offset, 4)
+        if offset >= CalPage.get_short_size():
+            err = self.comms._read_err()
+            if err != xhtiss_092.SPIErrorCode.OK:
+                raise xhtiss_092.PrevCommandUnrecognizedError(err)
+        return data
+
     def read_calibration_pages_raw(self):
         '''
         Returns the raw data bytes for the single calibration page stored in
-        flash.
+        flash: the short part, and up to the page's len if that is longer,
+        with 0xFF past what was read.
         '''
-        data = b''
-        for i in range(CalPage.get_short_size() // 4):
-            address = 0x2000 + i*4
-            data += self.comms._get_nvstore(address, 4)
-        pad = b'\xff' * (CalPage._EXPECTED_SIZE - len(data))
-        return (data + pad,)
+        return (CalPage.read_raw(
+                self._read_cal_page_unit, 4,
+                (xhtiss_092.PrevCommandUnrecognizedError,)),)
 
     def read_calibration_pages(self):
         '''
