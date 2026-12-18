@@ -74,6 +74,9 @@ class Bus:
     def __init__(self):
         self.lock = threading.Lock()
 
+    def supports_measure_current(self):
+        return False
+
     def transact(self, addr, data, response_time_ms, nbytes=None):
         '''
         Perform a command/response transaction on the bus, initiated by sending

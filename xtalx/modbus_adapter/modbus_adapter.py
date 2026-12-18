@@ -64,6 +64,9 @@ class MBA(xtalx.tools.modbus.Bus,
     def __str__(self):
         return 'MBA(%s)' % self.serial_num
 
+    def supports_measure_current(self):
+        return bool(self.features & Feature.CURRENT_MEASUREMENT)
+
     def set_vext(self, enabled):
         return self._exec_command(Opcode.SET_VEXT, [enabled])
 
@@ -78,7 +81,7 @@ class MBA(xtalx.tools.modbus.Bus,
         return self._exec_command(Opcode.SET_BAUD_RATE, params)
 
     def measure_current(self):
-        if (self.features & Feature.CURRENT_MEASUREMENT) == 0:
+        if not self.supports_measure_current():
             return 0.0
 
         rsp, _ = self._exec_command(Opcode.MEASURE_CURRENT)
