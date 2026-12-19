@@ -3,6 +3,8 @@
 import time
 import struct
 
+import xtalx.tools.modbus
+
 from .xti import Measurement
 from .cal_page import CalPage
 
@@ -111,15 +113,13 @@ class XHTISM:
     def read_calibration_pages_raw(self):
         '''
         Returns the raw data bytes for the single calibration page stored in
-        flash.
+        flash: the short part, and up to the page's len if that is longer,
+        with 0xFF past what was read.
         '''
-        data = b''
-        for i in range(CalPage.get_short_size() // 8):
-            address = 0x2000 + i*4
-            data += self.bus.read_holding_registers_binary(self.slave_addr,
-                                                           address, 4)
-        pad = b'\xff' * (CalPage._EXPECTED_SIZE - len(data))
-        return (data + pad,)
+        return (CalPage.read_raw(
+                lambda offset: self.bus.read_holding_registers_binary(
+                    self.slave_addr, 0x2000 + offset // 2, 4),
+                8, (xtalx.tools.modbus.ExceptionResponseException,)),)
 
     def read_calibration_pages(self):
         '''

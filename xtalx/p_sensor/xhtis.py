@@ -183,13 +183,11 @@ class XHTIS:
     def read_calibration_pages_raw(self):
         '''
         Returns the raw data bytes for the single calibration page stored in
-        flash.
+        flash: the short part, and up to the page's len if that is longer,
+        with 0xFF past what was read.
         '''
-        data = b''
-        for i in range(CalPage.get_short_size() // 16):
-            data += self._read_cal_page_ram(i * 16)
-        pad = b'\xff' * (CalPage._EXPECTED_SIZE - len(data))
-        return (data + pad,)
+        return (CalPage.read_raw(self._read_cal_page_ram, 16,
+                                 (XHTISCommandException,)),)
 
     def read_calibration_pages(self):
         '''
