@@ -21,13 +21,13 @@ class Status(IntEnum):
     @staticmethod
     def rsp_to_status_str(rsp):
         try:
-            s = '%s' % Status(rsp.status)
+            s = '%s' % Status(rsp.status).name
         except ValueError:
             s = '%u' % rsp.status
         return s
 
 
-class Command(btype.Struct):
+class Command(btype.Struct, endian='<'):
     opcode          = btype.uint16_t()
     tag             = btype.uint16_t()
     data_len        = btype.uint16_t()
@@ -36,7 +36,7 @@ class Command(btype.Struct):
     _EXPECTED_SIZE  = 32
 
 
-class ResponseShort(btype.Struct):
+class ResponseShort(btype.Struct, endian='<'):
     opcode         = btype.uint16_t()
     tag            = btype.uint16_t()
     data_len       = btype.uint16_t()
@@ -45,7 +45,7 @@ class ResponseShort(btype.Struct):
     _EXPECTED_SIZE = 32
 
 
-class ResponseLong(btype.Struct):
+class ResponseLong(btype.Struct, endian='<'):
     opcode         = btype.uint16_t()
     tag            = btype.uint16_t()
     status         = btype.uint16_t()
@@ -57,9 +57,13 @@ class ResponseLong(btype.Struct):
 
 
 class CommandException(Exception):
-    def __init__(self, rsp, rx_data):
-        super().__init__(
-            'Command exception: %s (%s)' % (Status.rsp_to_status_str(rsp), rsp))
+    def __init__(self, rsp, rx_data, msg=None):
+        if msg is None:
+            msg = 'Command exception: %s (%s)' % (
+                    Status.rsp_to_status_str(rsp), rsp)
+
+        super().__init__(msg)
+
         self.rsp = rsp
         self.rx_data = rx_data
 

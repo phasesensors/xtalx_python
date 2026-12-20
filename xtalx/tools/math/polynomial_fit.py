@@ -36,6 +36,8 @@ SUBSCRIPT = [
 
 TYPE_TABLE = {}
 TYPE_TABLE_DOUBLE = {}
+TYPE_TABLE_EFFICIENT = {}
+TYPE_TABLE_EFFICIENT_DOUBLE = {}
 
 
 def number_script(v, script_array):
@@ -68,32 +70,49 @@ class PolyWindowDouble(btype.Struct, endian='<'):
     high    = btype.float64_t()
 
 
-def make_poly_bstruct(Nvars, Ncoefs):
-    if (Nvars, Ncoefs) in TYPE_TABLE:
-        return TYPE_TABLE[(Nvars, Ncoefs)]
+class PolyWindowEfficient(btype.Struct, endian='<'):
+    k1  = btype.uint64_t(0xFFFFFFFFFFFFFFFF)
+    k2  = btype.uint64_t(0xFFFFFFFFFFFFFFFF)
+
+
+class PolyWindowEfficientDouble(btype.Struct, endian='<'):
+    k1  = btype.float64_t()
+    k2  = btype.float64_t()
+
+
+def _make_poly_bstruct(Nvars, Ncoefs, window_cls, coef, type_table):
+    if (Nvars, Ncoefs) in type_table:
+        return type_table[(Nvars, Ncoefs)]
 
     class _Poly(btype.Struct, endian='<'):
         nvars   = btype.uint32_t(0xFFFFFFFF)
         order   = btype.uint32_t(0xFFFFFFFF)
-        windows = btype.Array(PolyWindow(), Nvars)
-        coefs   = btype.Array(btype.uint64_t(0xFFFFFFFFFFFFFFFF), Ncoefs)
-    TYPE_TABLE[(Nvars, Ncoefs)] = _Poly
+        windows = btype.Array(window_cls(), Nvars)
+        coefs   = btype.Array(coef, Ncoefs)
+    type_table[(Nvars, Ncoefs)] = _Poly
 
     return _Poly
+
+
+def make_poly_bstruct(Nvars, Ncoefs):
+    return _make_poly_bstruct(Nvars, Ncoefs, PolyWindow,
+                              btype.uint64_t(0xFFFFFFFFFFFFFFFF), TYPE_TABLE)
 
 
 def make_poly_bstruct_double(Nvars, Ncoefs):
-    if (Nvars, Ncoefs) in TYPE_TABLE_DOUBLE:
-        return TYPE_TABLE_DOUBLE[(Nvars, Ncoefs)]
+    return _make_poly_bstruct(Nvars, Ncoefs, PolyWindowDouble,
+                              btype.float64_t(), TYPE_TABLE_DOUBLE)
 
-    class _Poly(btype.Struct, endian='<'):
-        nvars   = btype.uint32_t()
-        order   = btype.uint32_t()
-        windows = btype.Array(PolyWindowDouble(), Nvars)
-        coefs   = btype.Array(btype.float64_t(), Ncoefs)
-    TYPE_TABLE_DOUBLE[(Nvars, Ncoefs)] = _Poly
 
-    return _Poly
+def make_poly_efficient_bstruct(Nvars, Ncoefs):
+    return _make_poly_bstruct(Nvars, Ncoefs, PolyWindowEfficient,
+                              btype.uint64_t(0xFFFFFFFFFFFFFFFF),
+                              TYPE_TABLE_EFFICIENT)
+
+
+def make_poly_efficient_bstruct_double(Nvars, Ncoefs):
+    return _make_poly_bstruct(Nvars, Ncoefs, PolyWindowEfficientDouble,
+                              btype.float64_t(), TYPE_TABLE_EFFICIENT_DOUBLE)
 
 
 class PolynomialFit1D:
@@ -138,13 +157,13 @@ class PolynomialFit1D:
         Given k1 and k2 and a list of coefficients of the form:
 
             k1    = 2 / (high - low)
-            k2    = low * k1 + 1
+            k2    = (high + low) / (high - low)
             coefs = [x0, x1, x2, ..., xN]
 
         generate the fit polynomial for evaluation purposes.
         '''
         low   = (k2 - 1) / k1
-        high  = low + 2 / k1
+        high  = (k2 + 1) / k1
         return PolynomialFit1D.from_domain_coefs([low, high], coefs)
 
     @staticmethod
@@ -158,6 +177,17 @@ class PolynomialFit1D:
                     hex_to_double(p.windows[0].high))
         coefs = [hex_to_double(p.coefs[i]) for i in range(order + 1)]
         return PolynomialFit1D.from_domain_coefs(x_domain, coefs)
+
+    @staticmethod
+    def from_poly_efficient_bstruct_double(p):
+        '''
+        Generate the fit polynomial from a make_poly_efficient_bstruct_double()
+        btype class.
+        '''
+        assert p.nvars == 1
+        coefs = [p.coefs[i] for i in range(p.order + 1)]
+        return PolynomialFit1D.from_k1_k2_coefs(
+                p.windows[0].k1, p.windows[0].k2, coefs)
 
     def __call__(self, x):
         return self.pf(x)
@@ -176,13 +206,14 @@ class PolynomialFit1D:
         return s
 
     def to_poly_class_double_efficient(self, Ncoefs):
-        cls               = make_poly_bstruct_double(1, Ncoefs)
+        cls               = make_poly_efficient_bstruct_double(1, Ncoefs)
         p                 = cls()
-        k                 = 1 / (self.pf.domain[1] - self.pf.domain[0])
+        low               = self.pf.domain[0]
+        high              = self.pf.domain[1]
         p.nvars           = 1
         p.order           = self.order
-        p.windows[0].low  = 2 * k
-        p.windows[0].high = 2 * k * self.pf.domain[0] + 1
+        p.windows[0].k1   = 2 / (high - low)
+        p.windows[0].k2   = (high + low) / (high - low)
         for i, c in enumerate(self.pf.coef):
             p.coefs[i] = c
         return p
@@ -212,6 +243,22 @@ class PolynomialFit2D:
                                numpy.reshape(coefs, (order + 1, order + 1)))
 
     @staticmethod
+    def from_k1_k2_coefs(k1x, k2x, k1y, k2y, coefs):
+        '''
+        Given k1 and k2 coefficients as in PolynomialFit1D.from_k1_k2_coefs(),
+        and a list of coefficients in the same form as
+        PolynomialFit2D.from_domain_coefs(), generate the fit polynomial for
+        evaluation purposes.
+        '''
+        low_x   = (k2x - 1) / k1x
+        high_x  = (k2x + 1) / k1x
+        low_y   = (k2y - 1) / k1y
+        high_y  = (k2y + 1) / k1y
+        return PolynomialFit2D.from_domain_coefs([low_x, high_x],
+                                                 [low_y, high_y],
+                                                 coefs)
+
+    @staticmethod
     def from_poly_bstruct(p):
         '''
         Generate the fit polynomial from a make_poly_bstruct() btype class.
@@ -224,6 +271,19 @@ class PolynomialFit2D:
                     hex_to_double(p.windows[1].high))
         coefs = [hex_to_double(p.coefs[i]) for i in range((order + 1)**2)]
         return PolynomialFit2D.from_domain_coefs(x_domain, y_domain, coefs)
+
+    @staticmethod
+    def from_poly_efficient_bstruct_double(p):
+        '''
+        Generate the fit polynomial from a make_poly_efficient_bstruct_double()
+        btype class.
+        '''
+        assert p.nvars == 2
+        coefs = [p.coefs[i] for i in range((p.order + 1)**2)]
+        return PolynomialFit2D.from_k1_k2_coefs(
+                p.windows[0].k1, p.windows[0].k2,
+                p.windows[1].k1, p.windows[1].k2,
+                coefs)
 
     @staticmethod
     def _mapped(p, domain):
@@ -266,3 +326,20 @@ class PolynomialFit2D:
         return PolynomialFit2D._polystr(self.coefs) + (
             '\n : x%s -> [-1. 1.]\n : y%s -> [-1. 1.]' %
             (self.x_domain, self.y_domain))
+
+    def to_poly_class_double_efficient(self, Ncoefs):
+        cls               = make_poly_efficient_bstruct_double(2, Ncoefs)
+        p                 = cls()
+        low_x             = self.x_domain[0]
+        high_x            = self.x_domain[1]
+        low_y             = self.y_domain[0]
+        high_y            = self.y_domain[1]
+        p.nvars           = 2
+        p.order           = self.coefs.shape[0] - 1
+        p.windows[0].k1   = 2 / (high_x - low_x)
+        p.windows[0].k2   = (high_x + low_x) / (high_x - low_x)
+        p.windows[1].k1   = 2 / (high_y - low_y)
+        p.windows[1].k2   = (high_y + low_y) / (high_y - low_y)
+        for i, c in enumerate(self.coefs.flatten()):
+            p.coefs[i] = float(c)
+        return p
