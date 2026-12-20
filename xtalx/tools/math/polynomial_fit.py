@@ -195,13 +195,14 @@ class PolynomialFit1D:
         return s
 
     def to_poly_class_double_efficient(self, Ncoefs):
-        cls               = make_poly_bstruct_double(1, Ncoefs)
+        cls               = make_poly_efficient_bstruct_double(1, Ncoefs)
         p                 = cls()
-        k                 = 1 / (self.pf.domain[1] - self.pf.domain[0])
+        low               = self.pf.domain[0]
+        high              = self.pf.domain[1]
         p.nvars           = 1
         p.order           = self.order
-        p.windows[0].low  = 2 * k
-        p.windows[0].high = 2 * k * self.pf.domain[0] + 1
+        p.windows[0].k1   = 2 / (high - low)
+        p.windows[0].k2   = (high + low) / (high - low)
         for i, c in enumerate(self.pf.coef):
             p.coefs[i] = c
         return p
