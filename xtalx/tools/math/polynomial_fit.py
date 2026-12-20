@@ -36,6 +36,8 @@ SUBSCRIPT = [
 
 TYPE_TABLE = {}
 TYPE_TABLE_DOUBLE = {}
+TYPE_TABLE_EFFICIENT = {}
+TYPE_TABLE_EFFICIENT_DOUBLE = {}
 
 
 def number_script(v, script_array):
@@ -68,6 +70,16 @@ class PolyWindowDouble(btype.Struct, endian='<'):
     high    = btype.float64_t()
 
 
+class PolyWindowEfficient(btype.Struct, endian='<'):
+    k1  = btype.uint64_t(0xFFFFFFFFFFFFFFFF)
+    k2  = btype.uint64_t(0xFFFFFFFFFFFFFFFF)
+
+
+class PolyWindowEfficientDouble(btype.Struct, endian='<'):
+    k1  = btype.float64_t()
+    k2  = btype.float64_t()
+
+
 def _make_poly_bstruct(Nvars, Ncoefs, window_cls, coef, type_table):
     if (Nvars, Ncoefs) in type_table:
         return type_table[(Nvars, Ncoefs)]
@@ -90,6 +102,17 @@ def make_poly_bstruct(Nvars, Ncoefs):
 def make_poly_bstruct_double(Nvars, Ncoefs):
     return _make_poly_bstruct(Nvars, Ncoefs, PolyWindowDouble,
                               btype.float64_t(), TYPE_TABLE_DOUBLE)
+
+
+def make_poly_efficient_bstruct(Nvars, Ncoefs):
+    return _make_poly_bstruct(Nvars, Ncoefs, PolyWindowEfficient,
+                              btype.uint64_t(0xFFFFFFFFFFFFFFFF),
+                              TYPE_TABLE_EFFICIENT)
+
+
+def make_poly_efficient_bstruct_double(Nvars, Ncoefs):
+    return _make_poly_bstruct(Nvars, Ncoefs, PolyWindowEfficientDouble,
+                              btype.float64_t(), TYPE_TABLE_EFFICIENT_DOUBLE)
 
 
 class PolynomialFit1D:
