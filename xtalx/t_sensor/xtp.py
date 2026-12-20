@@ -31,7 +31,7 @@ class Opcode(IntEnum):
     SAVE_PARAMS             = 0x2FF
 
 
-class TelemetryPacket(btype.Struct):
+class TelemetryPacket(btype.Struct, endian='<'):
     seq_num        = btype.uint32_t()
     flags          = btype.uint32_t()
     temp_hz        = btype.float64_t()
