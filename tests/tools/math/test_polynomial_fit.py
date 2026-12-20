@@ -1,9 +1,13 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
+import math
 import struct
 import unittest
 
-from xtalx.tools.math.polynomial_fit import (PolyWindow, PolyWindowDouble,
+import numpy
+
+from xtalx.tools.math.polynomial_fit import (PolynomialFit1D,
+                                             PolyWindow, PolyWindowDouble,
                                              PolyWindowEfficient,
                                              PolyWindowEfficientDouble,
                                              make_poly_bstruct,
@@ -26,6 +30,22 @@ BUILDERS = [
 # the raw bits of a double.
 DOUBLE_BUILDERS = (make_poly_bstruct_double,
                    make_poly_efficient_bstruct_double)
+
+# Windows to test with: a narrow one far from zero, like a sensor's
+# frequency range, one straddling zero and the unit interval.
+DOMAINS = [(262013.25, 262471.5), (-3.0, 5.0), (0.0, 1.0)]
+
+# A cubic with distinct coefficients, so that a misplaced or dropped
+# coefficient changes the result.
+COEFS_1D = [25.1, 3.2, -0.04, 1.0e-3]
+
+
+def k1_k2(low, high):
+    return 2 / (high - low), (high + low) / (high - low)
+
+
+def sample_points(low, high):
+    return numpy.linspace(low, high, 7)
 
 
 class TestPolyStructs(unittest.TestCase):
@@ -126,6 +146,123 @@ class TestPolyStructBuilders(unittest.TestCase):
                 self.assertEqual(getattr(q.windows[1], f1), vals[2])
                 self.assertEqual(getattr(q.windows[1], f2), vals[3])
                 self.assertEqual(list(q.coefs), vals[4:])
+
+
+class TestPolynomialFit1DEfficient(unittest.TestCase):
+    def assertClose(self, actual, expected, rel=1e-9):
+        self.assertTrue(math.isclose(actual, expected, rel_tol=rel,
+                                     abs_tol=rel),
+                        '%r != %r' % (actual, expected))
+
+    def assertSamePoly(self, f, g, low, high):
+        self.assertEqual(f.order, g.order)
+        for x in sample_points(low, high):
+            self.assertClose(f(x), g(x))
+
+    def test_k1_k2_map_window(self):
+        # k1*x - k2 maps the window [low, high] onto [-1, 1].
+        for low, high in DOMAINS:
+            with self.subTest(domain=(low, high)):
+                k1, k2 = k1_k2(low, high)
+                self.assertClose(k1 * low - k2, -1)
+                self.assertClose(k1 * high - k2, 1)
+
+    def test_from_k1_k2_coefs(self):
+        for low, high in DOMAINS:
+            with self.subTest(domain=(low, high)):
+                k1, k2 = k1_k2(low, high)
+                f = PolynomialFit1D.from_k1_k2_coefs(k1, k2, COEFS_1D)
+                self.assertEqual(f.order, 3)
+                self.assertClose(f.pf.domain[0], low, rel=1e-14)
+                self.assertClose(f.pf.domain[1], high, rel=1e-14)
+                self.assertEqual(list(f.pf.coef), COEFS_1D)
+                self.assertSamePoly(
+                    f, PolynomialFit1D.from_domain_coefs([low, high],
+                                                         COEFS_1D),
+                    low, high)
+                for x in sample_points(low, high):
+                    self.assertClose(
+                        f(x), numpy.polynomial.polynomial.polyval(
+                            k1 * x - k2, COEFS_1D))
+
+    def test_to_poly_class_double_efficient(self):
+        for low, high in DOMAINS:
+            with self.subTest(domain=(low, high)):
+                f = PolynomialFit1D.from_domain_coefs([low, high], COEFS_1D)
+                p = f.to_poly_class_double_efficient(5)
+                self.assertIsInstance(
+                    p, make_poly_efficient_bstruct_double(1, 5))
+                self.assertEqual(p.nvars, 1)
+                self.assertEqual(p.order, 3)
+                k1, k2 = k1_k2(low, high)
+                self.assertClose(p.windows[0].k1, k1, rel=1e-15)
+                self.assertClose(p.windows[0].k2, k2, rel=1e-15)
+                self.assertEqual(list(p.coefs), COEFS_1D + [0.0])
+
+    def test_to_poly_class_double_efficient_pack(self):
+        # The packed form is the header, k1, k2 and then every coefficient
+        # slot, with unused slots zeroed.
+        low, high = DOMAINS[0]
+        f = PolynomialFit1D.from_domain_coefs([low, high], COEFS_1D)
+        p = f.to_poly_class_double_efficient(6)
+        self.assertEqual(p.pack(),
+                         struct.pack('<IIdd6d', 1, 3, p.windows[0].k1,
+                                     p.windows[0].k2, *COEFS_1D, 0.0, 0.0))
+
+    def test_to_poly_class_double_efficient_too_few_slots(self):
+        f = PolynomialFit1D.from_domain_coefs([0.0, 1.0], COEFS_1D)
+        with self.assertRaises(IndexError):
+            f.to_poly_class_double_efficient(3)
+
+    def test_to_poly_class_double_efficient_from_samples(self):
+        X = numpy.linspace(-40.0, 125.0, 50)
+        Y = 0.5 + 0.01 * X - 2.0e-5 * X**2
+        f = PolynomialFit1D.from_samples(X, Y, order=2)
+        p = f.to_poly_class_double_efficient(5)
+        self.assertEqual(p.order, 2)
+        for x in X:
+            self.assertClose(
+                numpy.polynomial.polynomial.polyval(
+                    p.windows[0].k1 * x - p.windows[0].k2, list(p.coefs)),
+                f(x))
+
+    def test_from_poly_efficient_bstruct_double(self):
+        for low, high in DOMAINS:
+            with self.subTest(domain=(low, high)):
+                f = PolynomialFit1D.from_domain_coefs([low, high], COEFS_1D)
+                p = f.to_poly_class_double_efficient(4)
+                g = PolynomialFit1D.from_poly_efficient_bstruct_double(p)
+                self.assertSamePoly(f, g, low, high)
+                self.assertEqual(list(g.pf.coef), COEFS_1D)
+
+    def test_from_poly_efficient_bstruct_double_unpacked(self):
+        for low, high in DOMAINS:
+            with self.subTest(domain=(low, high)):
+                f = PolynomialFit1D.from_domain_coefs([low, high], COEFS_1D)
+                cls = make_poly_efficient_bstruct_double(1, 5)
+                data = f.to_poly_class_double_efficient(5).pack()
+                g = PolynomialFit1D.from_poly_efficient_bstruct_double(
+                        cls.unpack(data))
+                self.assertSamePoly(f, g, low, high)
+
+    def test_from_poly_efficient_bstruct_double_unused_slots(self):
+        # Only the first order + 1 coefficients belong to the polynomial;
+        # whatever is in the remaining slots is ignored.
+        low, high = DOMAINS[0]
+        f = PolynomialFit1D.from_domain_coefs([low, high], COEFS_1D)
+        p = f.to_poly_class_double_efficient(8)
+        for i in range(4, 8):
+            p.coefs[i] = math.nan
+        g = PolynomialFit1D.from_poly_efficient_bstruct_double(p)
+        self.assertEqual(list(g.pf.coef), COEFS_1D)
+        self.assertSamePoly(f, g, low, high)
+
+    def test_from_poly_efficient_bstruct_double_nvars(self):
+        p = make_poly_efficient_bstruct_double(2, 4)()
+        p.nvars = 2
+        p.order = 1
+        with self.assertRaises(AssertionError):
+            PolynomialFit1D.from_poly_efficient_bstruct_double(p)
 
 
 if __name__ == '__main__':
