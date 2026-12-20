@@ -178,6 +178,17 @@ class PolynomialFit1D:
         coefs = [hex_to_double(p.coefs[i]) for i in range(order + 1)]
         return PolynomialFit1D.from_domain_coefs(x_domain, coefs)
 
+    @staticmethod
+    def from_poly_efficient_bstruct_double(p):
+        '''
+        Generate the fit polynomial from a make_poly_efficient_bstruct_double()
+        btype class.
+        '''
+        assert p.nvars == 1
+        coefs = [p.coefs[i] for i in range(p.order + 1)]
+        return PolynomialFit1D.from_k1_k2_coefs(
+                p.windows[0].k1, p.windows[0].k2, coefs)
+
     def __call__(self, x):
         return self.pf(x)
 
