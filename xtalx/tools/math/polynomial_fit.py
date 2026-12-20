@@ -134,13 +134,13 @@ class PolynomialFit1D:
         Given k1 and k2 and a list of coefficients of the form:
 
             k1    = 2 / (high - low)
-            k2    = low * k1 + 1
+            k2    = (high + low) / (high - low)
             coefs = [x0, x1, x2, ..., xN]
 
         generate the fit polynomial for evaluation purposes.
         '''
         low   = (k2 - 1) / k1
-        high  = low + 2 / k1
+        high  = (k2 + 1) / k1
         return PolynomialFit1D.from_domain_coefs([low, high], coefs)
 
     @staticmethod
