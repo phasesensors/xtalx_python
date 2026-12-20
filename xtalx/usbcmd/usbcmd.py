@@ -57,9 +57,13 @@ class ResponseLong(btype.Struct, endian='<'):
 
 
 class CommandException(Exception):
-    def __init__(self, rsp, rx_data):
-        super().__init__(
-            'Command exception: %s (%s)' % (Status.rsp_to_status_str(rsp), rsp))
+    def __init__(self, rsp, rx_data, msg=None):
+        if msg is None:
+            msg = 'Command exception: %s (%s)' % (
+                    Status.rsp_to_status_str(rsp), rsp)
+
+        super().__init__(msg)
+
         self.rsp = rsp
         self.rx_data = rx_data
 
