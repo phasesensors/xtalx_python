@@ -7,6 +7,7 @@ import unittest
 import numpy
 
 from xtalx.tools.math.polynomial_fit import (PolynomialFit1D,
+                                             PolynomialFit2D,
                                              PolyWindow, PolyWindowDouble,
                                              PolyWindowEfficient,
                                              PolyWindowEfficientDouble,
@@ -38,6 +39,14 @@ DOMAINS = [(262013.25, 262471.5), (-3.0, 5.0), (0.0, 1.0)]
 # A cubic with distinct coefficients, so that a misplaced or dropped
 # coefficient changes the result.
 COEFS_1D = [25.1, 3.2, -0.04, 1.0e-3]
+
+
+def coefs_2d(order):
+    '''
+    Distinct coefficients for a 2D polynomial of the given order, in the
+    flat form taken by PolynomialFit2D.from_domain_coefs().
+    '''
+    return [0.25 * (k + 1) * (-1)**k for k in range((order + 1)**2)]
 
 
 def k1_k2(low, high):
@@ -263,6 +272,138 @@ class TestPolynomialFit1DEfficient(unittest.TestCase):
         p.order = 1
         with self.assertRaises(AssertionError):
             PolynomialFit1D.from_poly_efficient_bstruct_double(p)
+
+
+class TestPolynomialFit2DEfficient(unittest.TestCase):
+    # Pairs of (x_domain, y_domain) to test with.
+    DOMAIN_PAIRS = list(zip(DOMAINS, reversed(DOMAINS)))
+
+    def assertClose(self, actual, expected, rel=1e-9):
+        self.assertTrue(math.isclose(actual, expected, rel_tol=rel,
+                                     abs_tol=rel),
+                        '%r != %r' % (actual, expected))
+
+    def assertSamePoly(self, f, g):
+        self.assertEqual(f.coefs.shape, g.coefs.shape)
+        for x in sample_points(*f.x_domain):
+            for y in sample_points(*f.y_domain):
+                self.assertClose(f(x, y), g(x, y))
+
+    def test_from_k1_k2_coefs(self):
+        coefs = coefs_2d(3)
+        for (lx, hx), (ly, hy) in self.DOMAIN_PAIRS:
+            with self.subTest(x_domain=(lx, hx), y_domain=(ly, hy)):
+                k1x, k2x = k1_k2(lx, hx)
+                k1y, k2y = k1_k2(ly, hy)
+                f = PolynomialFit2D.from_k1_k2_coefs(k1x, k2x, k1y, k2y,
+                                                     coefs)
+                self.assertClose(f.x_domain[0], lx, rel=1e-14)
+                self.assertClose(f.x_domain[1], hx, rel=1e-14)
+                self.assertClose(f.y_domain[0], ly, rel=1e-14)
+                self.assertClose(f.y_domain[1], hy, rel=1e-14)
+                self.assertEqual(f.coefs.shape, (4, 4))
+                for i in range(4):
+                    for j in range(4):
+                        self.assertEqual(f.coefs[i][j], coefs[i * 4 + j])
+                self.assertSamePoly(
+                    f, PolynomialFit2D.from_domain_coefs([lx, hx], [ly, hy],
+                                                         coefs))
+                C = numpy.reshape(coefs, (4, 4))
+                for x in sample_points(lx, hx):
+                    for y in sample_points(ly, hy):
+                        self.assertClose(
+                            f(x, y), numpy.polynomial.polynomial.polyval2d(
+                                k1x * x - k2x, k1y * y - k2y, C))
+
+    def test_to_poly_class_double_efficient(self):
+        for order, Ncoefs in ((1, 4), (3, 16), (3, 25), (4, 25)):
+            coefs = coefs_2d(order)
+            for (lx, hx), (ly, hy) in self.DOMAIN_PAIRS:
+                with self.subTest(order=order, Ncoefs=Ncoefs,
+                                  x_domain=(lx, hx), y_domain=(ly, hy)):
+                    f = PolynomialFit2D.from_domain_coefs([lx, hx], [ly, hy],
+                                                          coefs)
+                    p = f.to_poly_class_double_efficient(Ncoefs)
+                    self.assertIsInstance(
+                        p, make_poly_efficient_bstruct_double(2, Ncoefs))
+                    self.assertEqual(p.nvars, 2)
+                    self.assertEqual(p.order, order)
+                    k1x, k2x = k1_k2(lx, hx)
+                    k1y, k2y = k1_k2(ly, hy)
+                    self.assertClose(p.windows[0].k1, k1x, rel=1e-15)
+                    self.assertClose(p.windows[0].k2, k2x, rel=1e-15)
+                    self.assertClose(p.windows[1].k1, k1y, rel=1e-15)
+                    self.assertClose(p.windows[1].k2, k2y, rel=1e-15)
+                    self.assertEqual(list(p.coefs),
+                                     coefs + [0.0] * (Ncoefs - len(coefs)))
+
+    def test_to_poly_class_double_efficient_int_coefs(self):
+        f = PolynomialFit2D.from_domain_coefs([0, 10], [5, 7], range(9))
+        p = f.to_poly_class_double_efficient(9)
+        self.assertEqual(p.order, 2)
+        self.assertEqual(list(p.coefs), [float(i) for i in range(9)])
+
+    def test_to_poly_class_double_efficient_pack(self):
+        (lx, hx), (ly, hy) = self.DOMAIN_PAIRS[0]
+        coefs = coefs_2d(3)
+        f = PolynomialFit2D.from_domain_coefs([lx, hx], [ly, hy], coefs)
+        p = f.to_poly_class_double_efficient(25)
+        self.assertEqual(p.pack(),
+                         struct.pack('<II4d25d', 2, 3,
+                                     p.windows[0].k1, p.windows[0].k2,
+                                     p.windows[1].k1, p.windows[1].k2,
+                                     *coefs, *([0.0] * 9)))
+
+    def test_to_poly_class_double_efficient_too_few_slots(self):
+        f = PolynomialFit2D.from_domain_coefs([0.0, 1.0], [0.0, 1.0],
+                                              coefs_2d(3))
+        with self.assertRaises(IndexError):
+            f.to_poly_class_double_efficient(15)
+
+    def test_from_poly_efficient_bstruct_double(self):
+        for order, Ncoefs in ((1, 4), (3, 16), (3, 25), (4, 25)):
+            coefs = coefs_2d(order)
+            for (lx, hx), (ly, hy) in self.DOMAIN_PAIRS:
+                with self.subTest(order=order, Ncoefs=Ncoefs,
+                                  x_domain=(lx, hx), y_domain=(ly, hy)):
+                    f = PolynomialFit2D.from_domain_coefs([lx, hx], [ly, hy],
+                                                          coefs)
+                    p = f.to_poly_class_double_efficient(Ncoefs)
+                    g = PolynomialFit2D.from_poly_efficient_bstruct_double(p)
+                    self.assertSamePoly(f, g)
+                    self.assertEqual(list(g.coefs.flatten()), coefs)
+
+    def test_from_poly_efficient_bstruct_double_unpacked(self):
+        coefs = coefs_2d(3)
+        cls = make_poly_efficient_bstruct_double(2, 25)
+        for (lx, hx), (ly, hy) in self.DOMAIN_PAIRS:
+            with self.subTest(x_domain=(lx, hx), y_domain=(ly, hy)):
+                f = PolynomialFit2D.from_domain_coefs([lx, hx], [ly, hy],
+                                                      coefs)
+                data = f.to_poly_class_double_efficient(25).pack()
+                g = PolynomialFit2D.from_poly_efficient_bstruct_double(
+                        cls.unpack(data))
+                self.assertSamePoly(f, g)
+
+    def test_from_poly_efficient_bstruct_double_unused_slots(self):
+        # Only the first (order + 1)**2 coefficients belong to the
+        # polynomial; whatever is in the remaining slots is ignored.
+        (lx, hx), (ly, hy) = self.DOMAIN_PAIRS[0]
+        coefs = coefs_2d(3)
+        f = PolynomialFit2D.from_domain_coefs([lx, hx], [ly, hy], coefs)
+        p = f.to_poly_class_double_efficient(20)
+        for i in range(16, 20):
+            p.coefs[i] = math.nan
+        g = PolynomialFit2D.from_poly_efficient_bstruct_double(p)
+        self.assertEqual(list(g.coefs.flatten()), coefs)
+        self.assertSamePoly(f, g)
+
+    def test_from_poly_efficient_bstruct_double_nvars(self):
+        p = make_poly_efficient_bstruct_double(1, 4)()
+        p.nvars = 1
+        p.order = 3
+        with self.assertRaises(AssertionError):
+            PolynomialFit2D.from_poly_efficient_bstruct_double(p)
 
 
 if __name__ == '__main__':
