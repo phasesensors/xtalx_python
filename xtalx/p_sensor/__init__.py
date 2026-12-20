@@ -9,6 +9,7 @@ from .xhtism import XHTISM
 from .xhtiss import XHTISS, XHTISSProber
 from .xmhti import XMHTI
 from .xti import XTI
+from .xtihr import XTIHR
 
 
 def find_xti(**kwargs):
@@ -26,6 +27,25 @@ def make_xti(usb_dev, **kwargs):
         return XTI(usb_dev, **kwargs)
 
     raise Exception('Unrecognized product string: %s' % usb_dev.product)
+
+
+def find_xtihr(**kwargs):
+    return xtalx.tools.usb.find(idVendor=0x0483, idProduct=0xA34E,
+                                bDeviceClass=0xFF, bDeviceSubClass=0x13,
+                                find_all=True, **kwargs)
+
+
+def find_one_xtihr(**kwargs):
+    return xtalx.tools.usb.find_one(idVendor=0x0483, idProduct=0xA34E,
+                                    bDeviceClass=0xFF, bDeviceSubClass=0x13,
+                                    find_all=True, **kwargs)
+
+
+def make_xtihr(usb_dev):
+    if usb_dev.bDeviceClass == 0xFF and usb_dev.bDeviceSubClass == 0x13:
+        return XTIHR(usb_dev)
+
+    raise Exception('Unrecognized device: %s' % usb_dev)
 
 
 def find_xmhti(**kwargs):
@@ -67,6 +87,7 @@ __all__ = ['find_xti',
            'StaticFakeSensor',
            'make_fake_polynomials',
            'XTI',
+           'XTIHR',
            'XHTI',
            'XHTIS',
            'XHTISM',
