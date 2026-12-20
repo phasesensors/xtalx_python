@@ -21,7 +21,7 @@ class Status(IntEnum):
     @staticmethod
     def rsp_to_status_str(rsp):
         try:
-            s = '%s' % Status(rsp.status)
+            s = '%s' % Status(rsp.status).name
         except ValueError:
             s = '%u' % rsp.status
         return s
