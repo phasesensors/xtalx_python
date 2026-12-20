@@ -68,32 +68,28 @@ class PolyWindowDouble(btype.Struct, endian='<'):
     high    = btype.float64_t()
 
 
-def make_poly_bstruct(Nvars, Ncoefs):
-    if (Nvars, Ncoefs) in TYPE_TABLE:
-        return TYPE_TABLE[(Nvars, Ncoefs)]
+def _make_poly_bstruct(Nvars, Ncoefs, window_cls, coef, type_table):
+    if (Nvars, Ncoefs) in type_table:
+        return type_table[(Nvars, Ncoefs)]
 
     class _Poly(btype.Struct, endian='<'):
         nvars   = btype.uint32_t(0xFFFFFFFF)
         order   = btype.uint32_t(0xFFFFFFFF)
-        windows = btype.Array(PolyWindow(), Nvars)
-        coefs   = btype.Array(btype.uint64_t(0xFFFFFFFFFFFFFFFF), Ncoefs)
-    TYPE_TABLE[(Nvars, Ncoefs)] = _Poly
+        windows = btype.Array(window_cls(), Nvars)
+        coefs   = btype.Array(coef, Ncoefs)
+    type_table[(Nvars, Ncoefs)] = _Poly
 
     return _Poly
+
+
+def make_poly_bstruct(Nvars, Ncoefs):
+    return _make_poly_bstruct(Nvars, Ncoefs, PolyWindow,
+                              btype.uint64_t(0xFFFFFFFFFFFFFFFF), TYPE_TABLE)
 
 
 def make_poly_bstruct_double(Nvars, Ncoefs):
-    if (Nvars, Ncoefs) in TYPE_TABLE_DOUBLE:
-        return TYPE_TABLE_DOUBLE[(Nvars, Ncoefs)]
-
-    class _Poly(btype.Struct, endian='<'):
-        nvars   = btype.uint32_t()
-        order   = btype.uint32_t()
-        windows = btype.Array(PolyWindowDouble(), Nvars)
-        coefs   = btype.Array(btype.float64_t(), Ncoefs)
-    TYPE_TABLE_DOUBLE[(Nvars, Ncoefs)] = _Poly
-
-    return _Poly
+    return _make_poly_bstruct(Nvars, Ncoefs, PolyWindowDouble,
+                              btype.float64_t(), TYPE_TABLE_DOUBLE)
 
 
 class PolynomialFit1D:
