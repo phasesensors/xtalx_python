@@ -27,7 +27,7 @@ class Status(IntEnum):
         return s
 
 
-class Command(btype.Struct):
+class Command(btype.Struct, endian='<'):
     opcode          = btype.uint16_t()
     tag             = btype.uint16_t()
     data_len        = btype.uint16_t()
@@ -36,7 +36,7 @@ class Command(btype.Struct):
     _EXPECTED_SIZE  = 32
 
 
-class ResponseShort(btype.Struct):
+class ResponseShort(btype.Struct, endian='<'):
     opcode         = btype.uint16_t()
     tag            = btype.uint16_t()
     data_len       = btype.uint16_t()
@@ -45,7 +45,7 @@ class ResponseShort(btype.Struct):
     _EXPECTED_SIZE = 32
 
 
-class ResponseLong(btype.Struct):
+class ResponseLong(btype.Struct, endian='<'):
     opcode         = btype.uint16_t()
     tag            = btype.uint16_t()
     status         = btype.uint16_t()
