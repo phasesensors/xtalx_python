@@ -243,6 +243,22 @@ class PolynomialFit2D:
                                numpy.reshape(coefs, (order + 1, order + 1)))
 
     @staticmethod
+    def from_k1_k2_coefs(k1x, k2x, k1y, k2y, coefs):
+        '''
+        Given k1 and k2 coefficients as in PolynomialFit1D.from_k1_k2_coefs(),
+        and a list of coefficients in the same form as
+        PolynomialFit2D.from_domain_coefs(), generate the fit polynomial for
+        evaluation purposes.
+        '''
+        low_x   = (k2x - 1) / k1x
+        high_x  = (k2x + 1) / k1x
+        low_y   = (k2y - 1) / k1y
+        high_y  = (k2y + 1) / k1y
+        return PolynomialFit2D.from_domain_coefs([low_x, high_x],
+                                                 [low_y, high_y],
+                                                 coefs)
+
+    @staticmethod
     def from_poly_bstruct(p):
         '''
         Generate the fit polynomial from a make_poly_bstruct() btype class.
@@ -255,6 +271,19 @@ class PolynomialFit2D:
                     hex_to_double(p.windows[1].high))
         coefs = [hex_to_double(p.coefs[i]) for i in range((order + 1)**2)]
         return PolynomialFit2D.from_domain_coefs(x_domain, y_domain, coefs)
+
+    @staticmethod
+    def from_poly_efficient_bstruct_double(p):
+        '''
+        Generate the fit polynomial from a make_poly_efficient_bstruct_double()
+        btype class.
+        '''
+        assert p.nvars == 2
+        coefs = [p.coefs[i] for i in range((p.order + 1)**2)]
+        return PolynomialFit2D.from_k1_k2_coefs(
+                p.windows[0].k1, p.windows[0].k2,
+                p.windows[1].k1, p.windows[1].k2,
+                coefs)
 
     @staticmethod
     def _mapped(p, domain):
@@ -297,3 +326,20 @@ class PolynomialFit2D:
         return PolynomialFit2D._polystr(self.coefs) + (
             '\n : x%s -> [-1. 1.]\n : y%s -> [-1. 1.]' %
             (self.x_domain, self.y_domain))
+
+    def to_poly_class_double_efficient(self, Ncoefs):
+        cls               = make_poly_efficient_bstruct_double(2, Ncoefs)
+        p                 = cls()
+        low_x             = self.x_domain[0]
+        high_x            = self.x_domain[1]
+        low_y             = self.y_domain[0]
+        high_y            = self.y_domain[1]
+        p.nvars           = 2
+        p.order           = self.coefs.shape[0] - 1
+        p.windows[0].k1   = 2 / (high_x - low_x)
+        p.windows[0].k2   = (high_x + low_x) / (high_x - low_x)
+        p.windows[1].k1   = 2 / (high_y - low_y)
+        p.windows[1].k2   = (high_y + low_y) / (high_y - low_y)
+        for i, c in enumerate(self.coefs.flatten()):
+            p.coefs[i] = float(c)
+        return p
