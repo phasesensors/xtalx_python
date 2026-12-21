@@ -70,6 +70,18 @@ class FlashWriteError(CommandException):
     pass
 
 
+# For a B-spline fit, the pressure or temperature is outside of the calibrated
+# range.
+TP_FLAG_OUT_OF_BOUNDS   = (1 << 0)
+
+# Whether or not LHP telemetry is valid.
+TP_FLAG_LHP_VALID       = (1 << 1)
+
+# Whether or not the LHP PID loop is faulted due to temperature oscillator
+# problems.
+TP_FLAG_LHP_FAULTED     = (1 << 2)
+
+
 class TelemetryPacket(btype.Struct, endian='<'):
     seq_num         = btype.uint32_t()
     flags           = btype.uint32_t()
