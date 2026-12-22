@@ -213,7 +213,12 @@ without the missing values.
   the databases keep every reading.
 - **Recording** turns each database on or off, as above.
 - **Filtering** discards each sensor's readings for its first few seconds
-  after it connects, while it settles.
+  after it connects, while it settles.  **Discard when enabling oscillator
+  power** does the same when you switch on one of a sensor's oscillators,
+  but only for the values that depend on it: the pressure oscillator's
+  frequency and the pressure, or the temperature oscillator's frequency,
+  the temperature and the pressure, which is compensated for temperature.
+  The large text says "Filtering" meanwhile.
 
 Settings are saved in
 `~/Library/Preferences/com.phasesensors.xtalx-monitor.plist`.

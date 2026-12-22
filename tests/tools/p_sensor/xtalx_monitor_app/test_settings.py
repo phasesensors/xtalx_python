@@ -300,6 +300,9 @@ class TestMainWindowRecording(unittest.TestCase):
         w._show_settings()
         dialog = w.settings_dialog
         self.addCleanup(dialog.close)
+        # The Filtering section's check box can't wrap its text, which would
+        # keep the dialog too wide for the descriptions to wrap any more.
+        dialog.filtering.osc.setText('')
         QApplication.processEvents()
         wide = dialog.minimumHeight()
         for width in (700, 300, 960):

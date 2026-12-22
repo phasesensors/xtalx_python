@@ -149,12 +149,15 @@ class MainWindow(QMainWindow):
 
         discard_secs = (settings.DEFAULT_DISCARD_SECS if qsettings is None
                         else settings.load_discard_secs(qsettings))
+        discard_osc  = (settings.DEFAULT_DISCARD_OSC if qsettings is None
+                        else settings.load_discard_osc(qsettings))
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
                                      record_fakes=fake_support,
                                      history_limit=history_limit,
                                      memory_limit=memory_limit,
-                                     discard_secs=discard_secs)
+                                     discard_secs=discard_secs,
+                                     discard_osc=discard_osc)
         follow_secs  = self._load_follow_secs()
         self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns,
                                  follow_secs=follow_secs)
@@ -274,6 +277,8 @@ class MainWindow(QMainWindow):
                 self._memory_changed)
             self.settings_dialog.discard_changed.connect(
                 self._discard_changed)
+            self.settings_dialog.discard_osc_changed.connect(
+                self._discard_osc_changed)
         self.settings_dialog.show()
         self.settings_dialog.raise_()
         self.settings_dialog.activateWindow()
@@ -285,6 +290,10 @@ class MainWindow(QMainWindow):
     def _discard_changed(self, secs):
         if self.qsettings is not None:
             settings.save_discard_secs(self.qsettings, secs)
+
+    def _discard_osc_changed(self, discard_osc):
+        if self.qsettings is not None:
+            settings.save_discard_osc(self.qsettings, discard_osc)
 
     def _recording_changed(self, dest, enabled):
         if enabled and not self.rec_enabled[dest.key]:

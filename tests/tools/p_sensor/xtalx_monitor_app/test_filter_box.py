@@ -9,7 +9,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app import settings
 from xtalx.tools.p_sensor.xtalx_monitor_app.app import MainWindow
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import Monitor
 from xtalx.tools.p_sensor.xtalx_monitor_app.settings import (
-    DEFAULT_DISCARD_SECS, MAX_DISCARD_SECS)
+    DEFAULT_DISCARD_OSC, DEFAULT_DISCARD_SECS, MAX_DISCARD_SECS)
 from xtalx.tools.p_sensor.xtalx_monitor_app.settings_dialog import (
     FilterBox, discard_text)
 
@@ -25,6 +25,13 @@ class TestSaved(unittest.TestCase):
         for secs in (0, 0.3, 4.7, 5):
             settings.save_discard_secs(qs, secs)
             self.assertEqual(settings.load_discard_secs(qs), secs)
+
+    def test_osc_round_trip(self):
+        qs = temp_settings(self)
+        self.assertIs(settings.load_discard_osc(qs), DEFAULT_DISCARD_OSC)
+        for v in (False, True):
+            settings.save_discard_osc(qs, v)
+            self.assertIs(settings.load_discard_osc(qs), v)
 
     def test_kept_in_range(self):
         qs = temp_settings(self)
@@ -43,6 +50,8 @@ class TestFilterBox(unittest.TestCase):
         self.addCleanup(self.box.deleteLater)
         self.changes = []
         self.box.changed.connect(self.changes.append)
+        self.osc_changes = []
+        self.box.osc_changed.connect(self.osc_changes.append)
 
     def test_discard_text(self):
         self.assertEqual(discard_text(2), '2.0 seconds')
@@ -78,6 +87,25 @@ class TestFilterBox(unittest.TestCase):
         self.assertEqual(self.monitor.discard_secs, 3.5)
         self.assertEqual(self.changes, [3.5])
 
+    def test_osc(self):
+        self.assertFalse(self.box.osc.isChecked())
+        self.box.osc.click()
+        self.assertTrue(self.monitor.discard_osc)
+        self.box.osc.click()
+        self.assertFalse(self.monitor.discard_osc)
+        self.assertEqual(self.osc_changes, [True, False])
+        self.assertEqual(self.changes, [])
+
+    def test_osc_disabled_when_off(self):
+        # It keeps its state meanwhile.
+        self.box.osc.click()
+        self.assertTrue(self.box.osc.isEnabled())
+        self.box.slider.setValue(0)
+        self.assertFalse(self.box.osc.isEnabled())
+        self.box.slider.setValue(1)
+        self.assertTrue(self.box.osc.isEnabled())
+        self.assertTrue(self.box.osc.isChecked())
+
 
 class TestMainWindowDiscard(unittest.TestCase):
     def setUp(self):
@@ -103,6 +131,13 @@ class TestMainWindowDiscard(unittest.TestCase):
         settings.save_discard_secs(qs, 0.5)
         self.assertEqual(self.make_window(qs).monitor.discard_secs, 0.5)
 
+    def test_osc_saved(self):
+        self.assertIs(self.make_window().monitor.discard_osc,
+                      DEFAULT_DISCARD_OSC)
+        qs = temp_settings(self)
+        settings.save_discard_osc(qs, False)
+        self.assertIs(self.make_window(qs).monitor.discard_osc, False)
+
     def test_settings_dialog(self):
         # Beside the Memory section, a third of the width, and changes are
         # applied and saved.
@@ -119,3 +154,7 @@ class TestMainWindowDiscard(unittest.TestCase):
         filt.slider.setValue(12)
         self.assertEqual(w.monitor.discard_secs, 1.2)
         self.assertEqual(settings.load_discard_secs(qs), 1.2)
+        filt.osc.click()
+        self.assertIs(settings.load_discard_osc(qs), False)
+        # The value is on the same line as its name, at the right.
+        self.assertGreater(filt.value.geometry().left(), filt.width() / 2)

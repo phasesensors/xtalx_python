@@ -13,8 +13,8 @@ from collections import Counter
 from PySide6.QtCore import QPoint, QPointF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QPainter,
                            QPalette, QRegion)
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QGroupBox,
-                               QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog,
+                               QGroupBox, QHBoxLayout, QHeaderView, QLabel,
                                QPushButton, QSizePolicy, QSlider, QStyle,
                                QStyleOptionSlider, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
@@ -639,8 +639,15 @@ class FilterBox(QGroupBox):
     time is given to monitor when the slider is let go (or moved by
     keyboard), and changed is then emitted with it, in seconds.  It applies
     from each sensor's next connection.
+
+    A check box below says whether to drop the values that depend on an
+    oscillator for as long after the user switches it on, on a sensor that
+    allows that; it is given to monitor, and osc_changed emitted with it,
+    when it is clicked.  It has no effect, and is disabled, when the time
+    is 0.
     '''
-    changed = Signal(float)
+    changed     = Signal(float)
+    osc_changed = Signal(bool)
 
     def __init__(self, monitor, parent=None):
         super().__init__('Filtering', parent)
@@ -673,10 +680,21 @@ class FilterBox(QGroupBox):
         row.addWidget(self.ends[1])
 
         layout = QVBoxLayout(self)
+        title = QHBoxLayout()
+        title.addWidget(name, 1)
+        title.addWidget(self.value)
+
+        self.osc = QCheckBox('Discard when enabling oscillator power')
+        self.osc.setToolTip(
+            "When you switch on a sensor's oscillator, also drop the values "
+            'that depend on it for this long, while it starts.')
+        self.osc.setChecked(monitor.discard_osc)
+        self.osc.clicked.connect(self._osc_clicked)
+
         layout.addWidget(about)
-        layout.addWidget(name)
-        layout.addWidget(self.value)
+        layout.addLayout(title)
         layout.addLayout(row)
+        layout.addWidget(self.osc)
         layout.addStretch(1)
         self._show(monitor.discard_secs)
 
@@ -688,6 +706,7 @@ class FilterBox(QGroupBox):
 
     def _show(self, secs):
         self.value.setText(discard_text(secs))
+        self.osc.setEnabled(secs > 0)
 
     def _value_changed(self, _value):
         if self.slider.isSliderDown():
@@ -702,6 +721,10 @@ class FilterBox(QGroupBox):
             self.monitor.set_discard_secs(secs)
             self.changed.emit(secs)
 
+    def _osc_clicked(self, checked):
+        self.monitor.set_discard_osc(checked)
+        self.osc_changed.emit(checked)
+
 
 class SettingsDialog(QDialog):
     '''
@@ -711,14 +734,16 @@ class SettingsDialog(QDialog):
     filtering is given, the Monitor for the FilterBox beside it.  While
     it's shown, it checks that each destination's server answers.  changed
     is emitted with (Destination, enabled) when the user turns one on or
-    off, memory_changed with the new memory limit, in bytes, and
-    discard_changed with the new time to drop readings for, in seconds.
+    off, memory_changed with the new memory limit, in bytes,
+    discard_changed with the new time to drop readings for, in seconds, and
+    discard_osc_changed with whether to when an oscillator is switched on.
     It isn't modal, so it can stay open to watch the recording, and has no
     buttons of its own: it's closed like any window.
     '''
-    changed         = Signal(object, object)
-    memory_changed  = Signal(object)
-    discard_changed = Signal(float)
+    changed             = Signal(object, object)
+    memory_changed      = Signal(object)
+    discard_changed     = Signal(float)
+    discard_osc_changed = Signal(bool)
 
     def __init__(self, boxes, memory=None, filtering=None, parent=None):
         super().__init__(parent)
@@ -735,6 +760,7 @@ class SettingsDialog(QDialog):
         if filtering is not None:
             self.filtering = FilterBox(filtering)
             self.filtering.changed.connect(self.discard_changed)
+            self.filtering.osc_changed.connect(self.discard_osc_changed)
             top.addWidget(self.filtering, FILTERING_STRETCH)
         layout.addLayout(top)
         row = QHBoxLayout()
