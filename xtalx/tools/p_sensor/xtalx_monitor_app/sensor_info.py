@@ -4,12 +4,16 @@
 The sidebar's details of the selected sensor, in a "Sensor" section below
 the sensor list, for the user to report: its name, the SPIA an XHTISS is
 read through, its firmware's version and git SHA-1, and its calibration
-report's ID.
+report's ID.  For a sensor that can switch its oscillators on and off, it
+also has check boxes to do that.
 '''
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QPainter
-from PySide6.QtWidgets import (QApplication, QGroupBox, QLabel, QSizePolicy,
-                               QToolTip, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QGroupBox,
+                               QHBoxLayout, QLabel, QSizePolicy, QToolTip,
+                               QVBoxLayout, QWidget)
+
+from .readers import OSCILLATORS
 
 
 # Shown for a value the sensor doesn't give.
@@ -22,6 +26,8 @@ SMALLER_PTS = 2
 GAP = 6
 
 NO_SENSOR = 'No sensor selected'
+
+OSC_NAMES = {'T': 'temperature', 'P': 'pressure'}
 
 
 def _value(v):
@@ -91,13 +97,57 @@ class ElidedLabel(QLabel):
         return super().event(event)
 
 
+class OscillatorRow(QWidget):
+    '''
+    A check box for each oscillator that a sensor can switch, checked if it
+    is on.  switched(osc, on) is emitted when the user clicks one, for one
+    of OSCILLATORS.
+    '''
+    switched = Signal(str, bool)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(QLabel('Oscillators:'))
+        self.boxes = {}
+        for osc in OSCILLATORS:
+            box = QCheckBox(osc)
+            box.setToolTip('Power the %s oscillator' % OSC_NAMES[osc])
+            # Clicking one leaves the keyboard focus on the plots, so that
+            # the Space key can't switch an oscillator by accident.
+            box.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            box.clicked.connect(
+                lambda on, osc=osc: self.switched.emit(osc, on))
+            self.boxes[osc] = box
+            layout.addWidget(box)
+        layout.addStretch(1)
+
+    def set_power(self, power):
+        '''
+        Shows power, as SensorEntry.osc_power() gives it, with only the
+        check boxes of the oscillators in it.  If there are none, hides the
+        row, but not the boxes, so that its height stays the same.
+        '''
+        # Setting what is already set does nothing, so repaints nothing.
+        self.setVisible(bool(power))
+        if power:
+            for osc, box in self.boxes.items():
+                box.setVisible(osc in power)
+                box.setChecked(power.get(osc, False))
+
+
 class SensorInfoPanel(QGroupBox):
     '''
     The selected sensor's details, in a section titled "Sensor", one per
     line, each elided to fit the sidebar, with a gap after the name and
-    "via" lines.  It is always as high as it is with a "via" line, so
-    that the sensor list above it doesn't move as the selection changes.
-    Its context menu copies the details in full, for pasting into a report.
+    "via" lines.  Below them is an OscillatorRow, only for a connected
+    sensor that can switch its oscillators; call update_osc_power()
+    regularly to keep it up to date.  The panel is always as high as the
+    most it can show, so that the sensor list above it doesn't move as the
+    selection changes; no sensor has both a "via" line and an
+    OscillatorRow.  Its context menu copies the details in full, for
+    pasting into a report.
     '''
     def __init__(self, parent=None):
         super().__init__('Sensor', parent)
@@ -116,7 +166,11 @@ class SensorInfoPanel(QGroupBox):
         layout.addSpacing(GAP)
         layout.addWidget(self.firmware)
         layout.addWidget(self.calibration)
+        self.oscillators = OscillatorRow()
+        self.oscillators.switched.connect(self._osc_switched)
+        layout.addWidget(self.oscillators)
         layout.addStretch(1)
+        self.entry = None
         self.setSizePolicy(QSizePolicy.Policy.Preferred,
                            QSizePolicy.Policy.Fixed)
 
@@ -132,6 +186,7 @@ class SensorInfoPanel(QGroupBox):
         Shows entry's sensor's details, or says no sensor is selected if
         entry is None.
         '''
+        self.entry = entry
         if entry is None:
             texts = (NO_SENSOR, None, '', '')
         else:
@@ -144,21 +199,37 @@ class SensorInfoPanel(QGroupBox):
             label.setText(text or '')
         # The placeholder in the grey of disabled text.
         self.name.setEnabled(entry is not None)
+        self.update_osc_power()
 
-    def _with_via(self, size):
+    def update_osc_power(self):
         '''
-        Returns size, made as high as it would be with the "via" line.
+        Shows whether the sensor's oscillators are on, if it can switch
+        them.
         '''
-        if self.via.isHidden():
-            size.setHeight(size.height() + self.via.line_height() +
-                           self.layout().spacing())
+        self.oscillators.set_power(
+            {} if self.entry is None else self.entry.osc_power())
+
+    def _osc_switched(self, osc, on):
+        self.entry.set_osc_power(osc, on)
+
+    def _full_height(self, size):
+        '''
+        Returns size, made as high as it would be with the higher of the
+        "via" line and the OscillatorRow.
+        '''
+        spacing = self.layout().spacing()
+        heights = ((self.via, self.via.line_height()),
+                   (self.oscillators, self.oscillators.sizeHint().height()))
+        shown   = sum(h + spacing for w, h in heights if not w.isHidden())
+        size.setHeight(size.height() - shown + spacing +
+                       max(h for _, h in heights))
         return size
 
     def sizeHint(self):
-        return self._with_via(super().sizeHint())
+        return self._full_height(super().sizeHint())
 
     def minimumSizeHint(self):
-        return self._with_via(super().minimumSizeHint())
+        return self._full_height(super().minimumSizeHint())
 
     def copy(self):
         '''

@@ -152,7 +152,9 @@ waiting and written for each sensor.
 The sidebar lists the sensors.  Its check boxes show or hide each sensor's
 lines (the box in the header shows or hides them all), and clicking a
 sensor shows its details: serial number, firmware and, for an XHTISS, the
-SPIA it's on.  Above the list:
+SPIA it's on.  A sensor that can switch its temperature (T) and pressure
+(P) oscillators off and on, such as an XTI-16, also has check boxes there to
+do that, for testing.  Above the list:
 
 - **Show** switches the plots between pressure and temperature (PSI and
   °C) and the sensors' crystal frequencies.
