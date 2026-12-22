@@ -87,6 +87,21 @@ def tared_label(label):
     return 'Tared ' + label[0].lower() + label[1:]
 
 
+def value_text(fmt, v, y0=None):
+    '''
+    Returns the large readout's text for the value v: formatted with fmt, or
+    relative to y0 if given (when the plot is tared), or what is wrong with
+    it.  Only a frequency can be infinite (see model.Sample).
+    '''
+    if math.isnan(v):
+        return 'Out of range'
+    if math.isinf(v):
+        return 'Overflow' if v > 0 else 'Underflow'
+    if y0 is not None:
+        return fmt.replace('%', '%+', 1) % (v - y0)
+    return fmt % v
+
+
 class MouseReadout:
     '''
     What's under the mouse in a plot: wall_time, the local date and time as
@@ -349,9 +364,10 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
 
     def append(self, entry, samples):
         '''
-        Appends new samples to the sensor's series in every plot, shown or
-        not.  If older readings were thinned or dropped since the series
-        were loaded, reloads them instead.
+        Appends new samples, which are already in the sensor's history, to
+        its series in every plot, shown or not.  If older readings were
+        thinned or dropped since the series were loaded, reloads them
+        instead.
         '''
         if self.loaded.get(entry) != entry.history.generation:
             self._load(entry)
@@ -359,10 +375,12 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         if not samples:
             return
         self._reserve(entry)
-        X = [s.t for s in samples]
+        # From the history, which holds no infinite values.
+        h = entry.history
+        n = len(samples)
+        X = h.column('t')[-n:]
         for p, s in self.series[entry].items():
-            field = self.specs[p].field
-            s.append_x_y_data(X, [getattr(smp, field) for smp in samples])
+            s.append_x_y_data(X, h.column(self.specs[p].field)[-n:])
 
         # New data can move the tare point, e.g. when the series had none at
         # or after the left edge.
@@ -407,16 +425,13 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             texts = []
             for p in self.visible_plots():
                 spec = self.specs[p]
-                v    = getattr(s, spec.field)
-                if math.isnan(v):
-                    texts.append('Out of range')
-                elif self.tares[p].tared:
-                    # The series holds the latest value, so it has a tare
-                    # value.
+                y0   = None
+                if self.tares[p].tared:
+                    # If the latest value is finite the series holds it, so
+                    # it has a tare value.
                     y0 = tare_value(self.series[entry][p].vertices, l)
-                    texts.append(spec.fmt.replace('%', '%+', 1) % (v - y0))
-                else:
-                    texts.append(spec.fmt % v)
+                texts.append(value_text(spec.fmt, getattr(s, spec.field),
+                                        y0))
         # Setting a label's text redraws everything, even if it's the same.
         for l, text in zip(self.readout_labels, texts):
             if l.text != text:

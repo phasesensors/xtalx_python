@@ -13,9 +13,14 @@ from . import tiers
 
 class Sample:
     '''
-    One row of a sensor's history.  t is in seconds since the monitor
-    started; the values are NaN where the reading was out of range, and all
-    of them are NaN for the gap marking a disconnection.
+    A sensor's reading.  t is in seconds since the monitor started; the
+    values are NaN where the reading was out of range or couldn't be
+    converted, and all of them are NaN for the gap marking a disconnection.
+    A sensor that can tell gives a frequency of inf if it overflowed, or
+    -inf if it underflowed; those are only for showing the latest reading,
+    and a History holds NaN instead.  (An XTIHR also sends -inf for a
+    pressure or temperature it couldn't convert, but xtalx's driver makes
+    that None, which is NaN here.)
     '''
     __slots__ = ('t', 'pressure_psi', 'temp_c', 'pressure_freq', 'temp_freq')
 
@@ -71,7 +76,9 @@ class History:
     Sample field: about 40 bytes a reading, where Sample objects took about
     250.  Appending is amortised O(1), as the columns double their capacity
     when full.  Readings read back as Samples, by index or by iterating,
-    and whole fields as arrays with column(), which the plots use.
+    and whole fields as arrays with column(), which the plots use.  Infinite
+    values, from frequencies that overflowed or underflowed, become NaN,
+    so they are gaps in the plots.
 
     With a limit, it holds at most about limit points, in tiers (see the
     tiers module): older readings are thinned, and the oldest dropped.  The
@@ -143,8 +150,10 @@ class History:
         if not k:
             return
         self._reserve(self.n + k)
-        self.data[:, self.n:self.n + k] = np.array(
-            [[getattr(smp, f) for smp in samples] for f in self.FIELDS])
+        new = np.array([[getattr(smp, f) for smp in samples]
+                        for f in self.FIELDS], dtype=np.float64)
+        new[np.isinf(new)] = np.nan
+        self.data[:, self.n:self.n + k] = new
         self.n         += k
         self.counts[0] += k
         self._fit()

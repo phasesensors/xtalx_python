@@ -1,6 +1,7 @@
 # Copyright (c) 2026 by Phase Advanced Sensor Systems, Inc.
 # All rights reserved.
 import calendar
+import math
 import os
 import time
 import unittest
@@ -11,7 +12,7 @@ from glotlib2.sorted_x_series import SortedXSeries
 from xtalx.tools.p_sensor.xtalx_monitor_app.history import History, Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import (
     FOLLOW_PAD, FOLLOW_SECS, MODE_FREQS, MODE_VALUES, MouseReadout,
-    PlotPanel, _fit_limits, wall_time_text)
+    PlotPanel, _fit_limits, value_text, wall_time_text)
 from xtalx.tools.p_sensor.xtalx_monitor_app.tare import TARE_SECS
 
 from .qt_app import get_app
@@ -72,6 +73,20 @@ class TestWallTimeText(InUTC):
     def test_start_not_on_a_second(self):
         self.assertEqual(wall_time_text(T0_NS + 123456789, 0),
                          '2026-12-03 23:59:00.1')
+
+
+class TestValueText(unittest.TestCase):
+    def test_texts(self):
+        for v, y0, text in ((50000, None, '50000.0000 Hz'),
+                            (50001, 50000, '+1.0000 Hz'),
+                            (math.nan, None, 'Out of range'),
+                            (math.nan, 50000, 'Out of range'),
+                            (math.inf, None, 'Overflow'),
+                            (math.inf, 50000, 'Overflow'),
+                            (-math.inf, None, 'Underflow'),
+                            (-math.inf, 50000, 'Underflow')):
+            with self.subTest(v=v, y0=y0):
+                self.assertEqual(value_text('%.4f Hz', v, y0), text)
 
 
 class TestYLabels(unittest.TestCase):
@@ -244,6 +259,26 @@ class TestPlotPanel(unittest.TestCase):
         self.pp.append(self.a, new)
         self.assertEqual(series.npoints(), len(h))
         self.assertEqual(list(series.vertices[:, 0]), list(h.column('t')))
+
+    def test_overflow_is_a_gap(self):
+        # An overflowed frequency is a gap in the plot, which still fits the
+        # finite ones; only the readout tells it from an underflowed one.
+        self.pp.set_mode(MODE_FREQS)
+        top = self.pp.visible_plots()[0]
+        for t, f, text in ((10, math.inf, 'Overflow'),
+                           (11, -math.inf, 'Underflow')):
+            s = Sample(t, math.nan, 22, f, 262000)
+            self.a.history.extend([s])
+            self.pp.append(self.a, [s])
+            series = self.pp.series[self.a][top]
+            self.assertEqual(series.vertices[-1][0], t)
+            self.assertTrue(math.isnan(series.vertices[-1][1]))
+            self.pp._fit_y([top], 0, 20)
+            self.assertEqual(self.pp.views[top], _fit_limits(50000, 50000))
+            with mock.patch.object(self.a, 'latest', return_value=s):
+                self.pp.update_readout(self.a)
+            self.assertEqual([l.text for l in self.pp.readout_labels],
+                             [text, '262000.0000 Hz'])
 
     def test_unchanged_readout_does_not_redraw(self):
         # The readout is refreshed at every update, 20 times a second; with

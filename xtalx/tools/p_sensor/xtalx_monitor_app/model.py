@@ -152,6 +152,16 @@ def _nan(v):
     return math.nan if v is None else v
 
 
+def finite_point(point):
+    '''
+    Returns point, a simple_tsdb point, with None for any infinite value: a
+    frequency that overflowed or underflowed (see Sample) isn't a
+    measurement, so it isn't recorded.
+    '''
+    return {k: None if isinstance(v, float) and math.isinf(v) else v
+            for k, v in point.items()}
+
+
 # Errors from identifying, opening or claiming a USB device that is being
 # unplugged (macOS can list one for a moment after it has gone), still
 # enumerating, or held by another program.
@@ -220,6 +230,7 @@ class SensorEntry:
         self.lock      = threading.Lock()
         self.pending   = []
         self.history   = History()
+        self.newest    = None
         self.color     = None
         self.last_ns   = 0
         self.adapter   = None
@@ -274,17 +285,23 @@ class SensorEntry:
 
     def drain(self):
         '''
-        Moves the queued samples into history and returns them.
+        Moves the queued samples into history and returns them, as they
+        were posted.
         '''
         with self.lock:
             new, self.pending = self.pending, []
+        if new:
+            self.newest = new[-1]
         self.history.extend(new)
         return new
 
     def latest(self):
         '''
-        Returns the newest sample in history, or None.
+        Returns the newest sample, or None.  Unlike in history, a frequency
+        that overflowed or underflowed is infinite, as it was posted.
         '''
+        if self.newest is not None:
+            return self.newest
         return self.history[-1] if len(self.history) else None
 
 
@@ -386,7 +403,7 @@ class Monitor:
         '''
         if not self.recorders or not (entry.is_real or self.record_fakes):
             return
-        point = m.to_combined_stsdb_point(time_ns)
+        point = finite_point(m.to_combined_stsdb_point(time_ns))
         for r in self.recorders:
             r.record(entry.name, point)
 

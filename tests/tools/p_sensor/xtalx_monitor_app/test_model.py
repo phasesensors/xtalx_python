@@ -147,6 +147,26 @@ class TestSensorEntry(unittest.TestCase):
         for v in (s.pressure_psi, s.temp_c, s.pressure_freq, s.temp_freq):
             self.assertTrue(math.isnan(v))
 
+    def test_overflow_is_nan_in_history(self):
+        # An overflowed or underflowed frequency, which an XTIHR gives as
+        # +/-inf, is kept only in the latest reading.
+        m = self.sensor.read_measurement()
+        m.pressure_freq = math.inf
+        m.temp_freq     = -math.inf
+        m.pressure_psi  = m.temp_c = None
+        self.entry.post(m)
+        new = self.entry.drain()
+        for s in (new[0], self.entry.latest()):
+            self.assertEqual((s.pressure_freq, s.temp_freq),
+                             (math.inf, -math.inf))
+            # So the sensor list shows it as out of range.
+            self.assertFalse(s.is_gap())
+        self.assertTrue(self.entry.history[0].is_gap())
+
+        self.entry.post_gap()
+        self.entry.drain()
+        self.assertTrue(self.entry.latest().is_gap())
+
     def test_gap(self):
         before = self.monitor.now_t()
         self.entry.post_gap()
@@ -195,6 +215,23 @@ class TestRecording(unittest.TestCase):
         rec, m = self.post(model.KIND_XHTISS)
         self.assertEqual(rec.records,
                          [('S-1', m.to_combined_stsdb_point(1234))])
+
+    def test_overflow_not_recorded(self):
+        rec     = ListRecorder()
+        monitor = Monitor(period=PERIOD, recorders=[rec])
+        sensor  = FixedSensor('S-1', *monitor.polys)
+        entry   = SensorEntry(monitor, 'S-1', sensor, kind=model.KIND_XTI)
+        for f in (math.inf, -math.inf):
+            m = sensor.read_measurement()
+            m.pressure_freq = f
+            m.pressure_psi  = None
+            entry.post(m)
+            point = rec.records[-1][1]
+            self.assertIsNone(point['pressure_freq_hz'])
+            self.assertIsNone(point['pressure_psi'])
+            # The other crystal's readings are.
+            self.assertEqual(point['temp_freq_hz'], m.temp_freq)
+            self.assertEqual(point['temp_c'], m.temp_c)
 
     def test_fake_sensor_not_recorded(self):
         rec, _ = self.post(model.KIND_FAKE)
