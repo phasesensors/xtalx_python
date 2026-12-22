@@ -87,11 +87,15 @@ def tared_label(label):
     return 'Tared ' + label[0].lower() + label[1:]
 
 
+# Shown for a value that is being dropped because of the Filtering settings.
+FILTERING = 'Filtering'
+
+
 def value_text(fmt, v, y0=None):
     '''
     Returns the large readout's text for the value v: formatted with fmt, or
     relative to y0 if given (when the plot is tared), or what is wrong with
-    it.  Only a frequency can be infinite (see model.Sample).
+    it.  Only a frequency can be infinite (see history.Sample).
     '''
     if math.isnan(v):
         return 'Out of range'
@@ -420,12 +424,16 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
         elif entry.latest() is None:
             texts = ('', '')
         else:
-            s     = entry.latest()
-            l     = self.all_plots[0].x_axis.min
-            texts = []
+            s       = entry.latest()
+            dropped = entry.dropped_fields()
+            l       = self.all_plots[0].x_axis.min
+            texts   = []
             for p in self.visible_plots():
                 spec = self.specs[p]
-                y0   = None
+                if spec.field in dropped:
+                    texts.append(FILTERING)
+                    continue
+                y0 = None
                 if self.tares[p].tared:
                     # If the latest value is finite the series holds it, so
                     # it has a tare value.

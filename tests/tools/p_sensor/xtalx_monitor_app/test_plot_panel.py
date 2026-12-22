@@ -27,12 +27,16 @@ class Entry:
         self.color     = None
         self.visible   = True
         self.connected = True
+        self.dropped   = set()
         self.history   = History()
         self.history.extend([Sample(t, psi + t / 100, 22 + t / 1000, 50000,
                                     262000) for t in range(10)])
 
     def latest(self):
         return self.history[-1]
+
+    def dropped_fields(self):
+        return self.dropped
 
 
 class InUTC(unittest.TestCase):
@@ -279,6 +283,12 @@ class TestPlotPanel(unittest.TestCase):
                 self.pp.update_readout(self.a)
             self.assertEqual([l.text for l in self.pp.readout_labels],
                              [text, '262000.0000 Hz'])
+
+    def test_filtering(self):
+        self.a.dropped = {'pressure_psi', 'pressure_freq'}
+        self.pp.update_readout(self.a)
+        self.assertEqual([l.text for l in self.pp.readout_labels],
+                         ['Filtering', '22.0090 °C'])
 
     def test_unchanged_readout_does_not_redraw(self):
         # The readout is refreshed at every update, 20 times a second; with

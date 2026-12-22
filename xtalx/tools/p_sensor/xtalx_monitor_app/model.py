@@ -64,6 +64,16 @@ SPIA_SUBCLASS      = 0x0D
 XTI_PRODUCT        = 'XtalX'
 SCAN_PERIOD_SECS   = 1
 
+# The values of a reading that depend on each oscillator, as Sample's fields
+# and as a simple_tsdb point's.  The pressure in PSI is compensated for
+# temperature, so it depends on both.
+OSC_FIELDS = {'T': ('temp_freq', 'temp_c', 'pressure_psi'),
+              'P': ('pressure_freq', 'pressure_psi')}
+POINT_KEYS = {'pressure_psi':  'pressure_psi',
+              'temp_c':        'temp_c',
+              'pressure_freq': 'pressure_freq_hz',
+              'temp_freq':     'temp_freq_hz'}
+
 # What a SensorEntry is.
 KIND_FAKE   = 'fake'
 KIND_XTI    = 'xti'
@@ -222,7 +232,10 @@ class SensorEntry:
     Readings posted before discard_until (a time.monotonic() time) are
     dropped: not kept, plotted or recorded.  A sensor just powered on gives
     nonsense until its crystals oscillate, so the monitor sets it each
-    time the sensor connects (see discard_for()).
+    time the sensor connects (see discard_for()).  Likewise, when one of its
+    oscillators is switched back on, the values that depend on it (see
+    OSC_FIELDS) are dropped until osc_until[osc], leaving a gap in just
+    those.
 
     history is only touched by the thread that calls drain() (the GUI);
     the reading thread only appends to pending, under the lock.
@@ -249,6 +262,9 @@ class SensorEntry:
         self.last_ns   = 0
         self.adapter   = None
         self.discard_until = 0
+        self.osc_until     = {}
+        self.last_dropped   = set()
+        self.newest_dropped = set()
 
     @property
     def is_real(self):
@@ -288,25 +304,58 @@ class SensorEntry:
         '''
         with self.lock:
             self.discard_until = time.monotonic() + secs
+            self.osc_until.clear()
+            self.last_dropped = self.newest_dropped = set()
+
+    def osc_switched(self, osc, on):
+        '''
+        Called from the reading thread when it has switched an oscillator on
+        or off.  If on, drops the values that depend on it for as long as
+        the monitor says to.
+        '''
+        secs = self.monitor.osc_discard_secs() if on else 0
+        with self.lock:
+            self.osc_until[osc] = time.monotonic() + secs
+
+    def dropped_fields(self):
+        '''
+        Returns the set of Sample's fields being dropped just now, while an
+        oscillator starts, or dropped from the newest sample, so that they
+        count as dropped until there is a sample with them.
+        '''
+        now = time.monotonic()
+        with self.lock:
+            return self._dropped_fields(now) | self.newest_dropped
+
+    def _dropped_fields(self, now):
+        return {f for osc, until in self.osc_until.items() if now < until
+                for f in OSC_FIELDS[osc]}
 
     def post(self, m, time_ns=None):
         '''
         Queues a Measurement from the reading thread, taken at time_ns
         (by default m.time_ns), and hands it to the monitor's recorders,
         stamped no earlier than the last reading.  Drops it instead before
-        discard_until.
+        discard_until, or just some of its values while an oscillator
+        starts.
         '''
         if time_ns is None:
             time_ns = m.time_ns
         with self.lock:
-            if time.monotonic() < self.discard_until:
+            now = time.monotonic()
+            if now < self.discard_until:
                 return
+            dropped = self._dropped_fields(now)
+            self.last_dropped = dropped
             time_ns = self._stamp(time_ns)
-            self.pending.append(Sample(
-                self.monitor.ns_to_t(time_ns), _nan(m.pressure_psi),
-                _nan(m.temp_c), _nan(m.pressure_freq), _nan(m.temp_freq)))
+            s       = Sample(self.monitor.ns_to_t(time_ns),
+                             _nan(m.pressure_psi), _nan(m.temp_c),
+                             _nan(m.pressure_freq), _nan(m.temp_freq))
+            for f in dropped:
+                setattr(s, f, math.nan)
+            self.pending.append(s)
             # Under the lock, so the recorders get readings in order too.
-            self.monitor.record(self, m, time_ns)
+            self.monitor.record(self, m, time_ns, dropped)
 
     def post_gap(self):
         with self.lock:
@@ -320,6 +369,7 @@ class SensorEntry:
         '''
         with self.lock:
             new, self.pending = self.pending, []
+            self.newest_dropped = self.last_dropped
         if new:
             self.newest = new[-1]
         self.history.extend(new)
@@ -346,7 +396,9 @@ class Monitor:
     FAKE-2, ... in the order they are added, and names are never reused.
     Each starts with history_secs of fake history (see fake_history()).
     Each sensor's readings are dropped for discard_secs after it connects
-    or reconnects, while its crystals start oscillating.
+    or reconnects, while its crystals start oscillating.  If discard_osc,
+    the values that depend on an oscillator are dropped for as long after
+    the user switches it back on.
     Every sensor's history keeps at most about history_limit points if
     given, else an equal share of memory_limit bytes (see
     points_per_sensor()), else all of them (see History).
@@ -384,9 +436,10 @@ class Monitor:
                  make_xhtiss=xtalx.p_sensor.XHTISS, claim=claim_interfaces,
                  dispose=usb.util.dispose_resources, recorders=(),
                  record_fakes=False, history_limit=None,
-                 memory_limit=None, discard_secs=0):
+                 memory_limit=None, discard_secs=0, discard_osc=False):
         self.period            = period
         self.discard_secs      = discard_secs
+        self.discard_osc       = discard_osc
         self.rng               = random.Random(seed)
         self.history_secs      = history_secs
         self.history_limit     = history_limit
@@ -428,14 +481,20 @@ class Monitor:
         # failure is reported only once.  Only the scanner thread uses it.
         self.scan_failed = set()
 
-    def record(self, entry, m, time_ns):
+    def record(self, entry, m, time_ns, dropped=()):
         '''
-        Hands a sensor's Measurement, taken at time_ns, to the recorders.
-        Called from the sensor's reading thread.
+        Hands a sensor's Measurement, taken at time_ns, to the recorders,
+        without the values of the Sample fields in dropped; if that is all
+        of them, there is nothing to record.  Called from the sensor's
+        reading thread.
         '''
+        if len(dropped) == len(POINT_KEYS):
+            return
         if not self.recorders or not (entry.is_real or self.record_fakes):
             return
         point = finite_point(m.to_combined_stsdb_point(time_ns))
+        for f in dropped:
+            point[POINT_KEYS[f]] = None
         for r in self.recorders:
             r.record(entry.name, point)
 
@@ -782,6 +841,20 @@ class Monitor:
         connects.
         '''
         self.discard_secs = secs
+
+    def set_discard_osc(self, discard_osc):
+        '''
+        Sets whether to drop the values that depend on an oscillator after
+        the user next switches it back on.
+        '''
+        self.discard_osc = discard_osc
+
+    def osc_discard_secs(self):
+        '''
+        Returns how long to drop the values that depend on an oscillator
+        for after it is switched back on, in seconds.
+        '''
+        return self.discard_secs if self.discard_osc else 0
 
     def set_memory_limit(self, memory_limit):
         '''

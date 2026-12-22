@@ -267,6 +267,84 @@ class TestRecording(unittest.TestCase):
         self.assertEqual([len(r.records) for r in recs], [1, 1])
 
 
+class TestOscillatorDiscard(unittest.TestCase):
+    def setUp(self):
+        self.rec     = ListRecorder()
+        self.monitor = Monitor(period=PERIOD, recorders=[self.rec],
+                               discard_secs=2, discard_osc=True)
+        self.sensor  = FixedSensor('S-1', *self.monitor.polys)
+        self.entry   = SensorEntry(self.monitor, 'S-1', self.sensor,
+                                   kind=model.KIND_XTI)
+        self.now     = time.monotonic()
+        p = mock.patch.object(model.time, 'monotonic', lambda: self.now)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def post(self):
+        '''
+        Posts a reading; returns the names of the values it is without in
+        the history and in the recording (None if it isn't recorded).
+        '''
+        self.rec.records.clear()
+        self.entry.post(self.sensor.read_measurement())
+        s, = self.entry.drain()
+        plotted = {f for f in model.POINT_KEYS if math.isnan(getattr(s, f))}
+        if not self.rec.records:
+            return plotted, None
+        point = self.rec.records[0][1]
+        return plotted, {f for f, k in model.POINT_KEYS.items()
+                         if point[k] is None}
+
+    def test_each_oscillator(self):
+        # A pressure in PSI needs both.
+        for osc, fields in (('P', {'pressure_freq', 'pressure_psi'}),
+                            ('T', {'temp_freq', 'temp_c', 'pressure_psi'})):
+            with self.subTest(osc=osc):
+                self.entry.osc_switched(osc, True)
+                self.assertEqual(self.entry.dropped_fields(), fields)
+                self.assertEqual(self.post(), (fields, fields))
+                self.now += 1.9
+                self.assertEqual(self.post(), (fields, fields))
+                self.now += 0.2
+                # Until there is a reading with them.
+                self.assertEqual(self.entry.dropped_fields(), fields)
+                self.assertEqual(self.post(), (set(), set()))
+                self.assertEqual(self.entry.dropped_fields(), set())
+
+    def test_both(self):
+        # Nothing is left to record, and the plots get a gap.
+        self.entry.osc_switched('P', True)
+        self.now += 1
+        self.entry.osc_switched('T', True)
+        self.assertEqual(self.post(), (set(model.POINT_KEYS), None))
+        # Each for its own time.
+        self.now += 1.5
+        fields = set(model.OSC_FIELDS['T'])
+        self.assertEqual(self.post(), (fields, fields))
+
+    def test_reconnecting(self):
+        # Oscillators switched when it was last connected don't matter.
+        self.entry.osc_switched('P', True)
+        self.post()
+        self.entry.discard_for(0)
+        self.assertEqual(self.entry.dropped_fields(), set())
+        self.assertEqual(self.post(), (set(), set()))
+
+    def test_switched_off_again(self):
+        self.entry.osc_switched('P', True)
+        self.entry.osc_switched('P', False)
+        self.assertEqual(self.post(), (set(), set()))
+
+    def test_not_wanted(self):
+        self.monitor.set_discard_osc(False)
+        self.entry.osc_switched('P', True)
+        self.assertEqual(self.post(), (set(), set()))
+        self.monitor.set_discard_osc(True)
+        self.monitor.set_discard_secs(0)
+        self.entry.osc_switched('P', True)
+        self.assertEqual(self.post(), (set(), set()))
+
+
 class TestTimeOrder(unittest.TestCase):
     '''
     A sensor's readings must never go back in time, even across a

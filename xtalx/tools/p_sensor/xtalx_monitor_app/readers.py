@@ -278,6 +278,7 @@ class XtiHiResThread(XtiThread):
             try:
                 setters[osc](on)
                 self.osc_on[osc] = on
+                self.entry.osc_switched(osc, on)
             except CommandException as e:
                 # Go back to showing what it was, rather than try for ever.
                 report_error('%s: switching the %s oscillator %s failed' %

@@ -644,6 +644,23 @@ class TestOscillatorPower(XtiTestCase):
         self.assertIs(e.sensor.commander, e.thread)
         self.assertTrue(e.connected)
 
+    def test_discard_only_after_switching_on(self):
+        # One that is on when the sensor connects has been running.
+        self.monitor.set_discard_osc(True)
+        self.monitor.set_discard_secs(30)
+        self.power_state = XPS_T_ENABLED
+        e = self.attach()
+
+        def discarding():
+            now = time.monotonic()
+            return {osc for osc, until in e.osc_until.items() if now < until}
+        self.assertEqual(discarding(), set())
+        e.set_osc_power('P', True)
+        wait_for(discarding)
+        self.assertEqual(discarding(), {'P'})
+        e.set_osc_power('P', False)
+        wait_for(lambda: not discarding())
+
     def test_only_with_the_feature(self):
         for address, (features, osc, other) in enumerate((
                 (XF_T_POWER_CONTROL, 'T', 'P'),
