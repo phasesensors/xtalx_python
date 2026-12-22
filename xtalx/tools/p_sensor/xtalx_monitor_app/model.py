@@ -9,14 +9,18 @@ own reading thread.  Threads hand their readings over through the entry's
 pending list; the GUI drains it from the Qt main thread.
 
 Real sensors are XTIs, connected directly to USB, and XHTISSs, connected
-through SPIA USB-to-SPI adapters.  A scanner thread claims every XTI and
-SPIA on the USB bus greedily and hands it to the GUI thread.  An XTI is
-attached to its entry (a new one, or the existing entry for its serial
-number if it was seen before) and gets a reader thread; a reader that hits
-any error marks its sensor as departed, and the next scan that finds it
-again reconnects it.  Each SPIA gets a thread of its own, which powers its
-sensor, looks for an XHTISS on it, and reads the XHTISS while it is there.
-The reader threads are in the readers module.
+through SPIA USB-to-SPI adapters.  An XTI running the hi-res firmware, an
+XTIHR, has a driver and a reader thread of its own, but is otherwise an
+XTI like any other.
+
+A scanner thread claims every XTI and SPIA on the USB bus greedily and
+hands it to the GUI thread.  An XTI is attached to its entry (a new one, or
+the existing entry for its serial number if it was seen before) and gets a
+reader thread; a reader that hits any error marks its sensor as departed,
+and the next scan that finds it again reconnects it.  Each SPIA gets a
+thread of its own, which powers its sensor, looks for an XHTISS on it, and
+reads the XHTISS while it is there.  The reader threads are in the readers
+module.
 '''
 import math
 import random
@@ -38,8 +42,8 @@ from xtalx.tools.simulation import (PressureController, PressureSensor,
 
 from . import tiers
 from .history import History, Sample
-from .readers import (SensorThread, SpiaThread, UsbScanner, XtiThread,
-                      report_error)
+from .readers import (SensorThread, SpiaThread, UsbScanner, XtiHiResThread,
+                      XtiThread, report_error)
 
 
 SAMPLE_PERIOD_SECS = 0.1
@@ -55,14 +59,21 @@ USB_VENDOR_SPECIFIC_CLASS = 0xFF
 XTALX_USB_IDS      = {'idVendor': 0x0483, 'idProduct': 0xA34E}
 SHARED_SUBCLASS    = 0x00
 XTI_SUBCLASS       = 0x0E
+XTIHR_SUBCLASS     = 0x13
 SPIA_SUBCLASS      = 0x0D
 XTI_PRODUCT        = 'XtalX'
 SCAN_PERIOD_SECS   = 1
 
+# What a SensorEntry is.
 KIND_FAKE   = 'fake'
 KIND_XTI    = 'xti'
 KIND_XHTISS = 'xhtiss'
-KIND_SPIA   = 'spia'
+
+# What a USB device is.  XTIs and XTIHRs both get KIND_XTI entries, so that
+# an XTI whose firmware is changed from one to the other keeps its entry.
+USB_XTI   = 'xti'
+USB_XTIHR = 'xtihr'
+USB_SPIA  = 'spia'
 
 # Each new fake sensor gets errors drawn uniformly from these ranges: an
 # offset and a slope (relative to ambient) giving up to about 1.5 PSI of
@@ -118,23 +129,26 @@ def show_all_target(state):
 
 def usb_kind(dev):
     '''
-    Returns KIND_XTI or KIND_SPIA if dev, a USB device with the XtalX vendor
-    and product ID, is an XTI or a SPIA, else None.  All XtalX devices are
-    vendor-specific (class 0xFF).  Newer firmware gives each product its
-    own device sub-class (0x0E for XTIs, 0x0D for SPIAs), so no string
-    needs reading.  Firmware from before that, for several products, shares
-    sub-class 0x00, where only the product string ("XtalX" for an XTI)
-    tells them apart; reading it costs USB traffic, so it is read only
-    then.  That includes 1.0.9, the standard XTI firmware.
+    Returns USB_XTI, USB_XTIHR or USB_SPIA if dev, a USB device with the
+    XtalX vendor and product ID, is an XTI, an XTIHR or a SPIA, else None.
+    All XtalX devices are vendor-specific (class 0xFF).  Newer firmware
+    gives each product its own device sub-class (0x0E for XTIs, 0x13 for
+    XTIHRs, 0x0D for SPIAs), so no string needs reading.  Firmware from
+    before that, for several products, shares sub-class 0x00, where only the
+    product string ("XtalX" for an XTI) tells them apart; reading it costs
+    USB traffic, so it is read only then.  That includes 1.0.9, the standard
+    XTI firmware.
     '''
     if dev.bDeviceClass != USB_VENDOR_SPECIFIC_CLASS:
         return None
     if dev.bDeviceSubClass == XTI_SUBCLASS:
-        return KIND_XTI
+        return USB_XTI
+    if dev.bDeviceSubClass == XTIHR_SUBCLASS:
+        return USB_XTIHR
     if dev.bDeviceSubClass == SPIA_SUBCLASS:
-        return KIND_SPIA
+        return USB_SPIA
     if dev.bDeviceSubClass == SHARED_SUBCLASS:
-        return KIND_XTI if dev.product == XTI_PRODUCT else None
+        return USB_XTI if dev.product == XTI_PRODUCT else None
     return None
 
 
@@ -337,17 +351,18 @@ class Monitor:
       - poll_departures(), to finish off the threads that have failed.
     A real sensor can't be disconnected by the user while it is running.
 
-    find_usb, make_xti, make_spia, make_prober, make_xhtiss, claim and
-    dispose are the functions used to find candidate USB devices, open one
-    as an XTI or a SPIA, make a prober for XHTISSs on a SPIA, open the
-    XHTISS a probe found, claim a device's interfaces and release a USB
-    device; tests replace them.  scan_usb() is called from the scanner
-    thread, post_spia_event(), make_prober() and make_xhtiss() from SPIA
-    threads, and everything else from one thread (the GUI's).
+    find_usb, make_xti, make_xtihr, make_spia, make_prober, make_xhtiss,
+    claim and dispose are the functions used to find candidate USB devices,
+    open one as an XTI, an XTIHR or a SPIA, make a prober for XHTISSs on a
+    SPIA, open the XHTISS a probe found, claim a device's interfaces and
+    release a USB device; tests replace them.  scan_usb() is called from the
+    scanner thread, post_spia_event(), make_prober() and make_xhtiss() from
+    SPIA threads, and everything else from one thread (the GUI's).
     '''
     def __init__(self, period=SAMPLE_PERIOD_SECS, seed=None,
                  full_scale_psi=FULL_SCALE_PSI, history_secs=0,
                  find_usb=None, make_xti=xtalx.p_sensor.XTI,
+                 make_xtihr=xtalx.p_sensor.XTIHR,
                  make_spia=xtalx.spi_adapter.SPIA,
                  make_prober=xtalx.p_sensor.XHTISSProber,
                  make_xhtiss=xtalx.p_sensor.XHTISS, claim=claim_interfaces,
@@ -374,6 +389,7 @@ class Monitor:
         self.find_usb    = find_usb or (
             lambda: xtalx.tools.usb.find(find_all=True, **XTALX_USB_IDS))
         self.make_xti    = make_xti
+        self.make_xtihr  = make_xtihr
         self.make_spia   = make_spia
         self.make_prober = make_prober
         self.make_xhtiss = make_xhtiss
@@ -517,9 +533,11 @@ class Monitor:
                 continue
 
             try:
-                if kind == KIND_XTI:
+                if kind == USB_XTI:
                     obj = self.make_xti(dev)
                     obj._set_measurement_config()
+                elif kind == USB_XTIHR:
+                    obj = self.make_xtihr(dev)
                 else:
                     obj = self.make_spia(dev)
                 self.claim(dev)
@@ -562,7 +580,7 @@ class Monitor:
 
         attached = []
         for kind, obj in found:
-            if kind == KIND_SPIA:
+            if kind == USB_SPIA:
                 t = SpiaThread(self, obj)
                 self.spias[obj.serial_num] = t
                 t.start()
@@ -570,7 +588,9 @@ class Monitor:
 
             entry, is_new = self._entry_for(obj, KIND_XTI)
             entry.discard_for(self.discard_secs)
-            entry.thread  = XtiThread(entry, self.dispose)
+            thread_class  = (XtiHiResThread if kind == USB_XTIHR else
+                             XtiThread)
+            entry.thread  = thread_class(entry, self.dispose)
             entry.thread.start()
             attached.append((entry, is_new))
         return attached

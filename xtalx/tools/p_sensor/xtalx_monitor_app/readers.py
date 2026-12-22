@@ -2,10 +2,11 @@
 # All rights reserved.
 '''
 The threads that read the monitor's sensors: a SensorThread for each fake
-sensor, an XtiThread for each XTI, and a SpiaThread for each SPIA, which
-finds and reads the XHTISS wired to it; plus the UsbScanner thread, which
-looks for new XTIs and SPIAs.  Each reports to its entry, or to the
-Monitor, which runs them all.
+sensor, an XtiThread for each XTI (an XtiHiResThread if it runs the hi-res
+firmware), and a SpiaThread for each SPIA, which finds and reads the
+XHTISS wired to it; plus the UsbScanner thread, which looks for new XTIs
+and SPIAs.  Each reports to its entry, or to the Monitor, which runs them
+all.
 '''
 import math
 import sys
@@ -34,6 +35,12 @@ STALL_SECS         = 2
 # being replaced by the newest.  So a reader discards the first measurement
 # it reads; the second is current.
 STALE_READS        = 1
+
+# An XTIHR sends a measurement every sample interval, a parameter the user
+# can set (see xtihr_param_tool) with no upper limit.  One that sends
+# nothing for STALL_SECS or STALL_INTERVALS sample intervals, whichever is
+# longer, has departed.
+STALL_INTERVALS    = 3
 
 # XHTISS sensors on SPIAs.  A sensor needs VEXT_SETTLE_SECS after its power
 # is switched on before it answers.  A SPIA with no working sensor tries
@@ -162,6 +169,12 @@ class XtiThread(ReaderThread):
         super().__init__(entry)
         self.dispose = dispose
 
+    def stall_secs(self):
+        '''
+        Returns how long the sensor may send nothing before it has departed.
+        '''
+        return STALL_SECS
+
     def read_loop(self):
         xti   = self.entry.sensor
         last  = time.monotonic()
@@ -170,9 +183,10 @@ class XtiThread(ReaderThread):
             try:
                 m = xti.read_measurement(timeout=READ_TIMEOUT_MS)
             except usb.core.USBTimeoutError as e:
-                if time.monotonic() - last >= STALL_SECS:
+                stall_secs = self.stall_secs()
+                if time.monotonic() - last >= stall_secs:
                     raise SensorStalled('No measurement for %g seconds.'
-                                        % STALL_SECS) from e
+                                        % stall_secs) from e
                 continue
             last = time.monotonic()
             if stale:
@@ -185,6 +199,25 @@ class XtiThread(ReaderThread):
             self.dispose(self.entry.sensor.usb_dev)
         except Exception:
             pass
+
+
+class XtiHiResThread(XtiThread):
+    '''
+    Reads an XTIHR, an XTI running the hi-res firmware, as XtiThread does,
+    but allowing for its sample interval before deciding that it has
+    departed (see STALL_INTERVALS).
+    '''
+    def __init__(self, entry, dispose):
+        super().__init__(entry, dispose)
+        self.interval_secs = 0
+
+    def stall_secs(self):
+        return max(STALL_SECS, STALL_INTERVALS * self.interval_secs)
+
+    def read_loop(self):
+        self.interval_secs = (self.entry.sensor.get_sample_interval_ms() /
+                              1000)
+        super().read_loop()
 
 
 class SpiaThread(threading.Thread):

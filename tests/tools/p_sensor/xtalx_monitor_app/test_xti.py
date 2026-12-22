@@ -10,7 +10,9 @@ from unittest import mock
 
 import usb.core
 
+from xtalx.p_sensor.xtihr import Measurement, TelemetryPacket
 from xtalx.tools.p_sensor.xtalx_monitor_app import readers
+from xtalx.tools.p_sensor.xtalx_monitor_app.history import Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import KIND_XTI, Monitor
 from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
 
@@ -131,6 +133,21 @@ class FakeXti:
         return t
 
 
+class FakeXtihr(FakeXti):
+    '''
+    Stands in for an XTIHR, which has no measurement configuration to set
+    but says how often it samples.
+    '''
+    _set_measurement_config = None
+
+    def __init__(self, usb_dev, interval_ms=10):
+        super().__init__(usb_dev)
+        self.interval_ms = interval_ms
+
+    def get_sample_interval_ms(self):
+        return self.interval_ms
+
+
 class XtiTestCase(unittest.TestCase):
     def setUp(self):
         self.bus      = []
@@ -138,9 +155,12 @@ class XtiTestCase(unittest.TestCase):
         self.disposed = []
         self.make_error = None
         self.held     = set()
+        self.interval_ms = 10
         self.claims   = []
         self.monitor  = Monitor(find_usb=lambda: list(self.bus),
-                                make_xti=self.make_xti, claim=self.claim,
+                                make_xti=self.make_xti,
+                                make_xtihr=self.make_xtihr,
+                                claim=self.claim,
                                 dispose=self.disposed.append)
         self.addCleanup(self.monitor.shutdown)
 
@@ -159,6 +179,11 @@ class XtiTestCase(unittest.TestCase):
         xti = FakeXti(dev)
         self.made.append(xti)
         return xti
+
+    def make_xtihr(self, dev):
+        xtihr = FakeXtihr(dev, self.interval_ms)
+        self.made.append(xtihr)
+        return xtihr
 
     def plug(self, serial_number, address, **kwargs):
         dev = FakeUsbDev(serial_number, address, **kwargs)
@@ -473,6 +498,81 @@ class TestDeparture(XtiTestCase):
             n = len(self.samples(self.entry))
             wait_for(lambda: len(self.samples(self.entry)) >= n + 3)
         self.assertEqual(self.monitor.poll_departures(), [])
+
+
+class TestXtihr(XtiTestCase):
+    '''
+    What differs between an XTIHR and an XTI.
+    '''
+    def plug_xtihr(self, address=5):
+        return self.plug('XTI-16-1', address, product='XtalX Hi-Res',
+                         bDeviceSubClass=0x13)
+
+    def test_attached(self):
+        dev = self.plug_xtihr()
+        e, is_new = self.attach_one()
+        self.assertTrue(is_new)
+        self.assertEqual((e.name, e.kind), ('XTI-16-1', KIND_XTI))
+        self.assertIsInstance(e.sensor, FakeXtihr)
+        self.assertEqual(dev.product_reads, 0)
+        self.assertEqual(self.claims, [dev])
+
+    def test_stall_limit_follows_the_sample_interval(self):
+        self.interval_ms = 100
+        with mock.patch.object(readers, 'STALL_SECS', 0.1), quiet() as err:
+            self.plug_xtihr()
+            e, _ = self.attach_one()
+            wait_for(lambda: self.samples(e))
+            e.sensor.stall.set()
+            self.wait_departed(e)
+        self.assertIsInstance(e.error, SensorStalled)
+        self.assertEqual(err.getvalue(), 'XTI-16-1 departed: No measurement '
+                                         'for 0.3 seconds.\n')
+
+    def test_short_interval_uses_stall_secs(self):
+        self.plug_xtihr()
+        e, _ = self.attach_one()
+        self.assertEqual(e.thread.stall_secs(), readers.STALL_SECS)
+
+    def test_failed_crystal(self):
+        # The sensor's own packet for an overflowed pressure crystal: its
+        # converted pressure is -inf, meaning there is none.
+        self.plug_xtihr()
+        e, _   = self.attach_one()
+        packet = TelemetryPacket(
+            seq_num=1, flags=0, temp_hz=262000, temp_c=22,
+            pressure_hz=math.inf, pressure_psi=-math.inf, lhp_power=0,
+            lhp_cP=0, lhp_cI=0, lhp_cD=0, rsrv1=0).pack()
+        e.thread.stop()
+        e.thread.join()
+        e.drain()
+        e.post(Measurement._from_packet(e.sensor, packet))
+        e.drain()
+        for s, freq in ((e.latest(), math.inf), (e.history[-1], math.nan)):
+            self.assertEqual(s, Sample(s.t, math.nan, 22, freq, 262000))
+
+    def test_departs_and_reconnects(self):
+        dev  = self.plug_xtihr()
+        e, _ = self.attach_one()
+        wait_for(lambda: self.samples(e))
+        with quiet():
+            self.unplug(dev)
+            self.wait_departed(e)
+        self.assertEqual(self.monitor.claimed, {})
+        self.assertEqual(self.disposed, [dev])
+        self.plug_xtihr(9)
+        self.assertEqual(self.scan_and_attach(), [(e, False)])
+
+    def test_firmware_change_keeps_entry(self):
+        # An XTI that comes back with the hi-res firmware is the same sensor.
+        dev  = self.plug('XTI-16-1', 5)
+        e, _ = self.attach_one()
+        with quiet():
+            self.unplug(dev)
+            self.wait_departed(e)
+        self.plug_xtihr(9)
+        self.assertEqual(self.scan_and_attach(), [(e, False)])
+        self.assertIsInstance(e.sensor, FakeXtihr)
 
 
 class TestScannerThread(XtiTestCase):
