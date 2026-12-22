@@ -10,7 +10,11 @@ from unittest import mock
 
 import usb.core
 
-from xtalx.p_sensor.xtihr import Measurement, TelemetryPacket
+from xtalx.p_sensor.xtihr import (
+    XF_P_POWER_CONTROL, XF_T_POWER_CONTROL, XPS_LHP_ENABLED, XPS_P_ENABLED,
+    XPS_T_ENABLED, Measurement, TelemetryPacket)
+from xtalx.usbcmd import CommandException
+from xtalx.usbcmd.usbcmd import ResponseShort, Status
 from xtalx.tools.p_sensor.xtalx_monitor_app import readers
 from xtalx.tools.p_sensor.xtalx_monitor_app.history import Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import KIND_XTI, Monitor
@@ -140,9 +144,31 @@ class FakeXtihr(FakeXti):
     '''
     _set_measurement_config = None
 
-    def __init__(self, usb_dev, interval_ms=10):
+    def __init__(self, usb_dev, interval_ms=10, features=0, power_state=0):
         super().__init__(usb_dev)
         self.interval_ms = interval_ms
+        self.features    = features
+        self.power_state = power_state
+        self.refuse      = False
+        self.commands    = []
+        self.commander   = None
+
+    def _osc_power(self, osc, on):
+        self.commander = threading.current_thread()
+        self.commands.append((osc, on))
+        if self.refuse:
+            raise CommandException(
+                ResponseShort(opcode=0x300, tag=0, data_len=0,
+                              status=Status.BAD_OPCODE, params=[0]*6), None)
+
+    def set_t_oscillator_power(self, on):
+        self._osc_power('T', on)
+
+    def set_p_oscillator_power(self, on):
+        self._osc_power('P', on)
+
+    def get_power_state(self):
+        return self.power_state
 
     def get_sample_interval_ms(self):
         return self.interval_ms
@@ -156,6 +182,8 @@ class XtiTestCase(unittest.TestCase):
         self.make_error = None
         self.held     = set()
         self.interval_ms = 10
+        self.features    = XF_T_POWER_CONTROL | XF_P_POWER_CONTROL
+        self.power_state = XPS_T_ENABLED | XPS_P_ENABLED
         self.claims   = []
         self.monitor  = Monitor(find_usb=lambda: list(self.bus),
                                 make_xti=self.make_xti,
@@ -181,7 +209,8 @@ class XtiTestCase(unittest.TestCase):
         return xti
 
     def make_xtihr(self, dev):
-        xtihr = FakeXtihr(dev, self.interval_ms)
+        xtihr = FakeXtihr(dev, self.interval_ms, self.features,
+                          self.power_state)
         self.made.append(xtihr)
         return xtihr
 
@@ -573,6 +602,98 @@ class TestXtihr(XtiTestCase):
         self.plug_xtihr(9)
         self.assertEqual(self.scan_and_attach(), [(e, False)])
         self.assertIsInstance(e.sensor, FakeXtihr)
+
+
+class TestOscillatorPower(XtiTestCase):
+    def attach(self, address=5):
+        self.plug('XTI-16-1', address, bDeviceSubClass=0x13)
+        e, _ = self.attach_one()
+        wait_for(lambda: e.sensor.reads)
+        return e
+
+    def wait_commands(self, e, commands):
+        wait_for(lambda: len(e.sensor.commands) >= len(commands))
+        self.assertEqual(e.sensor.commands, commands)
+
+    def test_state_when_connecting(self):
+        # Shown as the sensor says it is, and left like that.
+        for address, on in enumerate((XPS_T_ENABLED | XPS_P_ENABLED,
+                                      XPS_T_ENABLED, XPS_P_ENABLED,
+                                      XPS_LHP_ENABLED)):
+            with self.subTest(on=on), quiet():
+                self.power_state = on
+                e = self.attach(address)
+                self.assertEqual(e.osc_power(),
+                                 {'T': bool(on & XPS_T_ENABLED),
+                                  'P': bool(on & XPS_P_ENABLED)})
+                wait_for(lambda e=e: e.sensor.reads >= 3)
+                self.assertEqual(e.sensor.commands, [])
+                e.sensor.fail.set()
+                self.wait_departed(e)
+                self.bus.clear()
+
+    def test_switching(self):
+        e = self.attach()
+        e.set_osc_power('P', False)
+        self.assertEqual(e.osc_power(), {'T': True, 'P': False})
+        e.set_osc_power('T', True)
+        self.wait_commands(e, [('P', False)])
+        e.set_osc_power('P', True)
+        self.wait_commands(e, [('P', False), ('P', True)])
+        # From the reading thread, which must be the only one to send any.
+        self.assertIs(e.sensor.commander, e.thread)
+        self.assertTrue(e.connected)
+
+    def test_only_with_the_feature(self):
+        for address, (features, osc, other) in enumerate((
+                (XF_T_POWER_CONTROL, 'T', 'P'),
+                (XF_P_POWER_CONTROL, 'P', 'T'))):
+            with self.subTest(osc=osc), quiet():
+                self.features = features
+                e = self.attach(address)
+                self.assertEqual(e.osc_power(), {osc: True})
+                e.set_osc_power(other, False)
+                e.set_osc_power(osc, False)
+                self.wait_commands(e, [(osc, False)])
+                e.sensor.fail.set()
+                self.wait_departed(e)
+                self.bus.clear()
+
+    def test_without_the_features(self):
+        self.features = 0
+        e = self.attach()
+        self.assertEqual(e.osc_power(), {})
+        e.set_osc_power('T', False)
+        wait_for(lambda: e.sensor.reads >= 3)
+        self.assertEqual(e.sensor.commands, [])
+
+        # Nor can an XTI without the hi-res firmware.
+        self.plug('XTI-10-1', 6)
+        e, _ = self.attach_one()
+        self.assertEqual(e.osc_power(), {})
+
+    def test_refused(self):
+        # Reported once and not retried, showing the state it is still in.
+        e = self.attach()
+        with quiet() as err:
+            e.sensor.refuse = True
+            e.set_osc_power('T', False)
+            wait_for(lambda: e.osc_power()['T'])
+            reads = e.sensor.reads
+            wait_for(lambda: e.sensor.reads >= reads + 3)
+        self.assertEqual(e.sensor.commands, [('T', False)])
+        self.assertEqual(len(err.getvalue().splitlines()), 1)
+        self.assertIn('XTI-16-1: switching the T oscillator off failed: '
+                      'Command exception: BAD_OPCODE', err.getvalue())
+        self.assertTrue(e.connected)
+
+    def test_disconnected(self):
+        e = self.attach()
+        with quiet():
+            e.sensor.fail.set()
+            self.wait_departed(e)
+        self.assertEqual(e.osc_power(), {})
+        e.set_osc_power('T', False)
 
 
 class TestScannerThread(XtiTestCase):

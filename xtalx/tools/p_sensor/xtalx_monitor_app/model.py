@@ -258,6 +258,22 @@ class SensorEntry:
     def connected(self):
         return self.thread is not None
 
+    def osc_power(self):
+        '''
+        Returns whether each oscillator that the sensor can switch is on
+        (see XtiHiResThread.osc_power()): none if it isn't connected.
+        '''
+        t = self.thread
+        return t.osc_power() if isinstance(t, XtiHiResThread) else {}
+
+    def set_osc_power(self, osc, on):
+        '''
+        Switches one of the sensor's oscillators on or off, if it is in
+        osc_power(), as soon as the sensor's reading thread gets to it.
+        '''
+        if osc in self.osc_power():
+            self.thread.set_osc_power(osc, on)
+
     def _stamp(self, time_ns):
         '''
         Returns time_ns, moved past the last stamp if needed.  Called under
