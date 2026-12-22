@@ -194,12 +194,12 @@ first to give them the focus.  Space, T and V also act on the plot under
 the mouse pointer, so keep the pointer over the plot you mean.
 
 When exactly one sensor is shown, its latest values also appear in large
-text in the corner of each plot.  "Out of range" means the sensor gives no
-value, for example no pressure because it isn't calibrated or one of its
-crystals isn't working.  For a crystal's frequency, a sensor with the
-hi-res firmware says which way it is out of range, "Overflow" or
-"Underflow".  Such readings are gaps in the plots, and are recorded
-without the missing values.
+text in the corner of each plot.  "No calibration" means the sensor isn't
+calibrated, so it can only give its crystals' frequencies.  "Out of range"
+means it gives no value for another reason, such as a crystal that isn't
+working.  For a crystal's frequency, a sensor with the hi-res firmware says
+which way it is out of range, "Overflow" or "Underflow".  Such readings are
+gaps in the plots, and are recorded without the missing values.
 
 
 ## Settings

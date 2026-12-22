@@ -90,6 +90,9 @@ def tared_label(label):
 # Shown for a value that is being dropped because of the Filtering settings.
 FILTERING = 'Filtering'
 
+# Shown for a value that the sensor needs a calibration to give.
+NO_CALIBRATION = 'No calibration'
+
 
 def value_text(fmt, v, y0=None):
     '''
@@ -429,6 +432,11 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             texts   = []
             for p in self.visible_plots():
                 spec = self.specs[p]
+                if spec.field in entry.uncalibrated:
+                    # Even while it is being dropped, as it would be missing
+                    # anyway.
+                    texts.append(NO_CALIBRATION)
+                    continue
                 if spec.field in dropped:
                     texts.append(FILTERING)
                     continue

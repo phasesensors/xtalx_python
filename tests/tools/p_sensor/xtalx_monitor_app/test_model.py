@@ -109,6 +109,7 @@ class FixedSensor(FakeSensor):
     Returns a fixed reading, or out-of-range values if out_of_range is set.
     '''
     out_of_range = False
+    report_id    = None
 
     def read_measurement(self):
         if self.out_of_range:
@@ -370,6 +371,63 @@ class TestOscillatorDiscard(unittest.TestCase):
         self.monitor.set_discard_secs(0)
         self.entry.osc_switched('P', True)
         self.assertEqual(self.post(), (set(), set()))
+
+
+class TestUncalibrated(unittest.TestCase):
+    BOTH = {'pressure_psi', 'temp_c'}
+
+    def setUp(self):
+        monitor     = Monitor(period=PERIOD)
+        self.sensor = FixedSensor('S-1', *monitor.polys)
+        self.entry  = SensorEntry(monitor, 'S-1', self.sensor,
+                                  kind=model.KIND_XTI)
+
+    def post(self, **values):
+        '''
+        Posts a reading with values changed; returns the converted values
+        it needs a calibration for.
+        '''
+        m = self.sensor.read_measurement()
+        vars(m).update(values)
+        self.entry.post(m)
+        return self.entry.uncalibrated
+
+    def test_calibrated(self):
+        self.sensor.report_id = 3686
+        self.assertEqual(self.post(), set())
+        # A crystal isn't working.
+        self.assertEqual(self.post(pressure_freq=-math.inf,
+                                   pressure_psi=None), set())
+
+    def test_uncalibrated(self):
+        self.sensor.report_id = None
+        self.assertEqual(self.post(pressure_psi=None, temp_c=None), self.BOTH)
+        # Whether or not the crystals are working.
+        self.assertEqual(self.post(pressure_psi=None, temp_c=None,
+                                   temp_freq=-math.inf), self.BOTH)
+
+    def test_no_report_id(self):
+        # A sensor that gives the values has a calibration, ID or not.
+        self.sensor.report_id = None
+        self.assertEqual(self.post(), set())
+
+    def test_connecting(self):
+        # Known from the start, before any reading.
+        self.sensor.report_id = None
+        self.entry.discard_for(10)
+        self.assertEqual(self.entry.uncalibrated, self.BOTH)
+        # Even a reading that is dropped shows if it has one after all.
+        self.assertEqual(self.post(), set())
+        self.assertEqual(self.entry.drain(), [])
+
+        self.sensor.report_id = 3686
+        self.entry.discard_for(10)
+        self.assertEqual(self.entry.uncalibrated, set())
+
+    def test_fake_sensor(self):
+        # It has no report ID to give, and may be out of range.
+        self.entry.sensor = object()
+        self.assertEqual(self.post(pressure_psi=None, temp_c=None), set())
 
 
 class TestTimeOrder(unittest.TestCase):

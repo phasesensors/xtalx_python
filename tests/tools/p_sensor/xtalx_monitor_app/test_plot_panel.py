@@ -29,6 +29,7 @@ class Entry:
         self.connected = True
         self.dropped   = set()
         self.awaiting  = False
+        self.uncalibrated = set()
         self.history   = History()
         self.history.extend([Sample(t, psi + t / 100, 22 + t / 1000, 50000,
                                     262000) for t in range(10)])
@@ -290,6 +291,18 @@ class TestPlotPanel(unittest.TestCase):
         self.pp.update_readout(self.a)
         self.assertEqual([l.text for l in self.pp.readout_labels],
                          ['Filtering', '22.0090 °C'])
+
+    def test_no_calibration(self):
+        self.a.uncalibrated = {'pressure_psi', 'temp_c'}
+        for dropped in (set(), {'pressure_psi', 'pressure_freq'}):
+            self.a.dropped = dropped
+            self.pp.update_readout(self.a)
+            self.assertEqual([l.text for l in self.pp.readout_labels],
+                             ['No calibration'] * 2)
+        self.pp.set_mode(MODE_FREQS)
+        self.pp.update_readout(self.a)
+        self.assertEqual([l.text for l in self.pp.readout_labels],
+                         ['Filtering', '262000.0000 Hz'])
 
     def test_awaiting_a_reading(self):
         # The last one, from before the sensor reconnected, isn't shown.

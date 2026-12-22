@@ -238,7 +238,9 @@ class SensorEntry:
     those.
 
     awaiting is True from when the sensor connects until the GUI has its
-    first reading.
+    first reading.  uncalibrated is the set of the converted values, as
+    Sample's fields, that the sensor can't give for want of a calibration;
+    see _uncalibrated().
 
     history is only touched by the thread that calls drain() (the GUI);
     the reading thread only appends to pending, under the lock.
@@ -271,6 +273,7 @@ class SensorEntry:
         self.awaiting      = False
         self.posted        = False
         self.filtered      = False
+        self.uncalibrated  = frozenset()
 
     @property
     def is_real(self):
@@ -316,6 +319,7 @@ class SensorEntry:
             self.awaiting      = True
             self.posted        = False
             self.filtered      = secs > 0
+            self.uncalibrated  = self._uncalibrated()
 
     def osc_switched(self, osc, on):
         '''
@@ -346,6 +350,19 @@ class SensorEntry:
         return {f for osc, until in self.osc_until.items() if now < until
                 for f in OSC_FIELDS[osc]}
 
+    def _uncalibrated(self, m=None):
+        '''
+        Returns the converted values that are missing from Measurement m for
+        want of a calibration: any that are, if the sensor gives no
+        calibration report ID.  Before there is a measurement, it is taken
+        to be without both.  (Only XTI firmware before 1.0.3, from 2020,
+        can't give an ID.)  A fake sensor needs no calibration.
+        '''
+        if getattr(self.sensor, 'report_id', '') is not None:
+            return frozenset()
+        return frozenset(f for f in ('pressure_psi', 'temp_c')
+                         if m is None or math.isnan(_nan(getattr(m, f))))
+
     def post(self, m, time_ns=None):
         '''
         Queues a Measurement from the reading thread, taken at time_ns
@@ -358,6 +375,7 @@ class SensorEntry:
             time_ns = m.time_ns
         with self.lock:
             now = time.monotonic()
+            self.uncalibrated = self._uncalibrated(m)
             if now < self.discard_until:
                 return
             self.posted = True
