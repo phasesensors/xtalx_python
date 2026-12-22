@@ -28,6 +28,7 @@ class Entry:
         self.visible   = True
         self.connected = True
         self.dropped   = set()
+        self.awaiting  = False
         self.history   = History()
         self.history.extend([Sample(t, psi + t / 100, 22 + t / 1000, 50000,
                                     262000) for t in range(10)])
@@ -289,6 +290,16 @@ class TestPlotPanel(unittest.TestCase):
         self.pp.update_readout(self.a)
         self.assertEqual([l.text for l in self.pp.readout_labels],
                          ['Filtering', '22.0090 °C'])
+
+    def test_awaiting_a_reading(self):
+        # The last one, from before the sensor reconnected, isn't shown.
+        self.a.awaiting = True
+        self.pp.update_readout(self.a)
+        self.assertEqual([l.text for l in self.pp.readout_labels], ['', ''])
+        self.a.dropped = {'pressure_psi', 'temp_c'}
+        self.pp.update_readout(self.a)
+        self.assertEqual([l.text for l in self.pp.readout_labels],
+                         ['Filtering', 'Filtering'])
 
     def test_unchanged_readout_does_not_redraw(self):
         # The readout is refreshed at every update, 20 times a second; with

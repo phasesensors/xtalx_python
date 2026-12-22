@@ -421,10 +421,9 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
             texts = ('', '')
         elif not entry.connected:
             texts = ('Disconnected', 'Disconnected')
-        elif entry.latest() is None:
-            texts = ('', '')
         else:
-            s       = entry.latest()
+            # A reading from before the sensor connected isn't shown.
+            s       = None if entry.awaiting else entry.latest()
             dropped = entry.dropped_fields()
             l       = self.all_plots[0].x_axis.min
             texts   = []
@@ -432,6 +431,9 @@ class PlotPanel(QObject, glotlib2.GLContextDelegate):
                 spec = self.specs[p]
                 if spec.field in dropped:
                     texts.append(FILTERING)
+                    continue
+                if s is None:
+                    texts.append('')
                     continue
                 y0 = None
                 if self.tares[p].tared:

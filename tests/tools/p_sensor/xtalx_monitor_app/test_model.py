@@ -295,6 +295,33 @@ class TestOscillatorDiscard(unittest.TestCase):
         return plotted, {f for f, k in model.POINT_KEYS.items()
                          if point[k] is None}
 
+    def test_connecting(self):
+        # Everything, until the GUI has the first reading that is kept.
+        e = self.entry
+        self.assertFalse(e.awaiting)
+        for _ in range(2):
+            e.discard_for(2)
+            self.assertTrue(e.awaiting)
+            self.assertEqual(e.dropped_fields(), set(model.POINT_KEYS))
+            self.now += 1.9
+            e.post(self.sensor.read_measurement())
+            self.assertEqual(e.drain(), [])
+            self.now += 0.2
+            # A gap from the last time it was connected isn't a reading.
+            e.post_gap()
+            e.drain()
+            self.assertEqual(e.dropped_fields(), set(model.POINT_KEYS))
+            self.assertEqual(self.post(), (set(), set()))
+            self.assertFalse(e.awaiting)
+            self.assertEqual(e.dropped_fields(), set())
+
+    def test_connecting_without_discarding(self):
+        self.entry.discard_for(0)
+        self.assertTrue(self.entry.awaiting)
+        self.assertEqual(self.entry.dropped_fields(), set())
+        self.post()
+        self.assertFalse(self.entry.awaiting)
+
     def test_each_oscillator(self):
         # A pressure in PSI needs both.
         for osc, fields in (('P', {'pressure_freq', 'pressure_psi'}),

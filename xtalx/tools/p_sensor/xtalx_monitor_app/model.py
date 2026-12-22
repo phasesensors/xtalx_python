@@ -237,6 +237,9 @@ class SensorEntry:
     OSC_FIELDS) are dropped until osc_until[osc], leaving a gap in just
     those.
 
+    awaiting is True from when the sensor connects until the GUI has its
+    first reading.
+
     history is only touched by the thread that calls drain() (the GUI);
     the reading thread only appends to pending, under the lock.
 
@@ -265,6 +268,9 @@ class SensorEntry:
         self.osc_until     = {}
         self.last_dropped   = set()
         self.newest_dropped = set()
+        self.awaiting      = False
+        self.posted        = False
+        self.filtered      = False
 
     @property
     def is_real(self):
@@ -300,12 +306,16 @@ class SensorEntry:
 
     def discard_for(self, secs):
         '''
-        Drops the readings posted for the next secs seconds.
+        Called when the sensor connects: drops the readings posted for the
+        next secs seconds.
         '''
         with self.lock:
             self.discard_until = time.monotonic() + secs
             self.osc_until.clear()
             self.last_dropped = self.newest_dropped = set()
+            self.awaiting      = True
+            self.posted        = False
+            self.filtered      = secs > 0
 
     def osc_switched(self, osc, on):
         '''
@@ -319,12 +329,17 @@ class SensorEntry:
 
     def dropped_fields(self):
         '''
-        Returns the set of Sample's fields being dropped just now, while an
-        oscillator starts, or dropped from the newest sample, so that they
-        count as dropped until there is a sample with them.
+        Returns the set of Sample's fields being dropped just now: all of
+        them from when the sensor connects, if any readings are dropped
+        then, until its first reading after that, and those that depend on
+        an oscillator while it starts, or that were dropped from the newest
+        sample, so that they count as dropped until there is a sample with
+        them.
         '''
         now = time.monotonic()
         with self.lock:
+            if self.awaiting and self.filtered:
+                return set(POINT_KEYS)
             return self._dropped_fields(now) | self.newest_dropped
 
     def _dropped_fields(self, now):
@@ -345,6 +360,7 @@ class SensorEntry:
             now = time.monotonic()
             if now < self.discard_until:
                 return
+            self.posted = True
             dropped = self._dropped_fields(now)
             self.last_dropped = dropped
             time_ns = self._stamp(time_ns)
@@ -370,6 +386,8 @@ class SensorEntry:
         with self.lock:
             new, self.pending = self.pending, []
             self.newest_dropped = self.last_dropped
+            if self.posted:
+                self.awaiting = False
         if new:
             self.newest = new[-1]
         self.history.extend(new)
