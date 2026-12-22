@@ -214,6 +214,8 @@ class XTIHR(xtalx.usbcmd.Device):
 
         self._halt_yield = True
 
+        self.features = self.get_features()
+
         cp = self.read_valid_calibration_page()
         if cp is not None:
             self.report_id = cp.get_report_id()
