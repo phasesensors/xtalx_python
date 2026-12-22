@@ -32,8 +32,8 @@ class FakeUsbDev:
     '''
     Stands in for a pyusb Device: a USB address and device class, plus the
     strings the scanner reads, counting how often they are read.  By
-    default it is an XTI with legacy firmware (sub-class 0x00), like the
-    lo-res firmware XTIs ship with.
+    default it is an XTI with the shared sub-class, 0x00, like the lo-res
+    firmware XTIs ship with.
     '''
     def __init__(self, serial_number, address, product='XtalX', bus=1,
                  bDeviceClass=0xFF, bDeviceSubClass=0x00, gone=False):
@@ -263,7 +263,7 @@ class TestScanning(XtiTestCase):
         self.assertEqual(e.name, 'XTI-10-1')
         self.assertEqual(self.claims, [dev])
 
-    def test_legacy_xti_identified_by_product(self):
+    def test_shared_subclass_xti_identified_by_product(self):
         dev = self.plug('XTI-10-1', 5)
         e, _ = self.attach_one()
         self.assertEqual(e.name, 'XTI-10-1')
@@ -275,14 +275,14 @@ class TestScanning(XtiTestCase):
         self.assertEqual(e.name, 'XTI-10-1')
         self.assertEqual(dev.product_reads, 0)
 
-    def test_legacy_other_products_skipped(self):
+    def test_shared_subclass_other_products_skipped(self):
         dev = self.plug('OTHER-1', 5, product='Something else')
         self.assertEqual(self.scan_and_attach(), [])
         self.assertEqual(self.made, [])
         self.assertEqual(self.disposed, [dev])
 
     def test_other_subclasses_skipped_unread(self):
-        # Another product with current firmware, and a device that isn't
+        # Another product with a sub-class of its own, and a device that isn't
         # vendor-specific, are skipped without reading any string.
         devs = [self.plug('OTHER-1', 5, bDeviceSubClass=0x05),
                 self.plug('OTHER-2', 6, bDeviceClass=0x00,

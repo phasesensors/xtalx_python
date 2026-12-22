@@ -44,12 +44,15 @@ from .readers import (SensorThread, SpiaThread, UsbScanner, XtiThread,
 SAMPLE_PERIOD_SECS = 0.1
 FULL_SCALE_PSI     = 10000
 
+# The USB device class that says only "vendor-specific": every XtalX product
+# has it.
+USB_VENDOR_SPECIFIC_CLASS = 0xFF
+
 # Real sensors.  All XtalX products share one USB vendor and product ID,
 # so usb_kind() tells them apart; see there.  The bus is scanned every
 # SCAN_PERIOD_SECS.
 XTALX_USB_IDS      = {'idVendor': 0x0483, 'idProduct': 0xA34E}
-XTALX_DEVICE_CLASS = 0xFF
-LEGACY_SUBCLASS    = 0x00
+SHARED_SUBCLASS    = 0x00
 XTI_SUBCLASS       = 0x0E
 SPIA_SUBCLASS      = 0x0D
 XTI_PRODUCT        = 'XtalX'
@@ -116,19 +119,20 @@ def usb_kind(dev):
     '''
     Returns KIND_XTI or KIND_SPIA if dev, a USB device with the XtalX vendor
     and product ID, is an XTI or a SPIA, else None.  All XtalX devices are
-    vendor-specific (class 0xFF).  Current firmware gives each product its
+    vendor-specific (class 0xFF).  Newer firmware gives each product its
     own device sub-class (0x0E for XTIs, 0x0D for SPIAs), so no string
-    needs reading.  Older firmware for several products used sub-class
-    0x00, and only the product string ("XtalX" for an XTI) tells them
-    apart; reading it costs USB traffic, so it is read only then.
+    needs reading.  Firmware from before that, for several products, shares
+    sub-class 0x00, where only the product string ("XtalX" for an XTI)
+    tells them apart; reading it costs USB traffic, so it is read only
+    then.  That includes 1.0.9, the standard XTI firmware.
     '''
-    if dev.bDeviceClass != XTALX_DEVICE_CLASS:
+    if dev.bDeviceClass != USB_VENDOR_SPECIFIC_CLASS:
         return None
     if dev.bDeviceSubClass == XTI_SUBCLASS:
         return KIND_XTI
     if dev.bDeviceSubClass == SPIA_SUBCLASS:
         return KIND_SPIA
-    if dev.bDeviceSubClass == LEGACY_SUBCLASS:
+    if dev.bDeviceSubClass == SHARED_SUBCLASS:
         return KIND_XTI if dev.product == XTI_PRODUCT else None
     return None
 
