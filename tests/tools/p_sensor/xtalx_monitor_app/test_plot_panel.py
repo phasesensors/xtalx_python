@@ -8,7 +8,7 @@ from unittest import mock
 
 from glotlib2.sorted_x_series import SortedXSeries
 
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import History, Sample
+from xtalx.tools.p_sensor.xtalx_monitor_app.history import History, Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.plots import (
     FOLLOW_PAD, FOLLOW_SECS, MODE_FREQS, MODE_VALUES, MouseReadout,
     PlotPanel, _fit_limits, wall_time_text)

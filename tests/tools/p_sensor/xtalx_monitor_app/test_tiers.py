@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import History, Sample
+from xtalx.tools.p_sensor.xtalx_monitor_app.history import History, Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.tiers import (
     MIN_CAPACITY, reach, spill_size, thin, tier_capacities)
 

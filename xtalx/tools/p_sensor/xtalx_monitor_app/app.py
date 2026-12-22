@@ -28,6 +28,7 @@ from xtalx.tools.memory import physical_memory
 
 from . import diagnostics, model, settings, tiers
 from .controller_panel import ControllerPanel
+from .history import latest_reading
 from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
 from .recorder import ConnectionChecker, Recorder
@@ -470,7 +471,7 @@ class MainWindow(QMainWindow):
         '''
         new = entry.drain()
         self.plots.append(entry, new)
-        s = model.latest_reading(new)
+        s = latest_reading(new)
         if s is not None:
             self.sensors.set_pressure(entry, s.pressure_psi)
 

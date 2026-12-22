@@ -9,9 +9,11 @@ from unittest import mock
 from xtalx.p_sensor import FakeSensor
 from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
 from xtalx.tools.p_sensor.xtalx_monitor_app import model, tiers
+from xtalx.tools.p_sensor.xtalx_monitor_app.history import (
+    History, Sample, latest_reading)
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
-    SHOW_ALL, SHOW_NONE, SHOW_SOME, History, Monitor, Sample, SensorEntry,
-    latest_reading, show_all_state, show_all_target)
+    SHOW_ALL, SHOW_NONE, SHOW_SOME, Monitor, SensorEntry, show_all_state,
+    show_all_target)
 
 
 # Sample quickly so the threaded tests don't take long.
