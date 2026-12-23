@@ -21,7 +21,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.history import Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import KIND_XTI, Monitor
 from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_extensions import (
-    FILTER_COEFS, XtihrExtension)
+    FILTER_COEFS, OSC_SETTINGS, XtihrExtension)
 
 from .test_model import wait_for
 
@@ -202,6 +202,19 @@ class FakeXtihr(FakeXti):
 
 class FakeXtihrExtension(XtihrExtension):
     sensor_class = FakeXtihr
+
+
+def osc_power(entry):
+    '''
+    Returns whether each oscillator that entry's sensor can switch is on.
+    '''
+    values = entry.setting_values()
+    return {osc: values[name] for osc, name in OSC_SETTINGS.items()
+            if name in values}
+
+
+def set_osc_power(entry, osc, on):
+    entry.change_value(OSC_SETTINGS[osc], on)
 
 
 class XtiTestCase(unittest.TestCase):
@@ -657,7 +670,7 @@ class TestOscillatorPower(XtiTestCase):
             with self.subTest(on=on), quiet():
                 self.power_state = on
                 e = self.attach(address)
-                self.assertEqual(e.osc_power(),
+                self.assertEqual(osc_power(e),
                                  {'T': bool(on & XPS_T_ENABLED),
                                   'P': bool(on & XPS_P_ENABLED)})
                 wait_for(lambda e=e: e.sensor.reads >= 3)
@@ -668,11 +681,11 @@ class TestOscillatorPower(XtiTestCase):
 
     def test_switching(self):
         e = self.attach()
-        e.set_osc_power('P', False)
-        self.assertEqual(e.osc_power(), {'T': True, 'P': False})
-        e.set_osc_power('T', True)
+        set_osc_power(e, 'P', False)
+        self.assertEqual(osc_power(e), {'T': True, 'P': False})
+        set_osc_power(e, 'T', True)
         self.wait_commands(e, [('P', False)])
-        e.set_osc_power('P', True)
+        set_osc_power(e, 'P', True)
         self.wait_commands(e, [('P', False), ('P', True)])
         # From the reading thread, which must be the only one to send any.
         self.assertIs(e.sensor.commander, e.thread)
@@ -689,10 +702,10 @@ class TestOscillatorPower(XtiTestCase):
             now = time.monotonic()
             return {osc for osc, until in e.osc_until.items() if now < until}
         self.assertEqual(discarding(), set())
-        e.set_osc_power('P', True)
+        set_osc_power(e, 'P', True)
         wait_for(discarding)
         self.assertEqual(discarding(), {'P'})
-        e.set_osc_power('P', False)
+        set_osc_power(e, 'P', False)
         wait_for(lambda: not discarding())
 
     def test_only_with_the_feature(self):
@@ -702,9 +715,9 @@ class TestOscillatorPower(XtiTestCase):
             with self.subTest(osc=osc), quiet():
                 self.features = features
                 e = self.attach(address)
-                self.assertEqual(e.osc_power(), {osc: True})
-                e.set_osc_power(other, False)
-                e.set_osc_power(osc, False)
+                self.assertEqual(osc_power(e), {osc: True})
+                set_osc_power(e, other, False)
+                set_osc_power(e, osc, False)
                 self.wait_commands(e, [(osc, False)])
                 e.sensor.fail.set()
                 self.wait_departed(e)
@@ -713,23 +726,23 @@ class TestOscillatorPower(XtiTestCase):
     def test_without_the_features(self):
         self.features = 0
         e = self.attach()
-        self.assertEqual(e.osc_power(), {})
-        e.set_osc_power('T', False)
+        self.assertEqual(osc_power(e), {})
+        set_osc_power(e, 'T', False)
         wait_for(lambda: e.sensor.reads >= 3)
         self.assertEqual(e.sensor.commands, [])
 
         # Nor can an XTI without the hi-res firmware.
         self.plug('XTI-10-1', 6)
         e, _ = self.attach_one()
-        self.assertEqual(e.osc_power(), {})
+        self.assertEqual(osc_power(e), {})
 
     def test_refused(self):
         # Reported once and not retried, showing the state it is still in.
         e = self.attach()
         with quiet() as err:
             e.sensor.refuse = True
-            e.set_osc_power('T', False)
-            wait_for(lambda: e.osc_power()['T'])
+            set_osc_power(e, 'T', False)
+            wait_for(lambda: osc_power(e)['T'])
             reads = e.sensor.reads
             wait_for(lambda: e.sensor.reads >= reads + 3)
         self.assertEqual(e.sensor.commands, [('T', False)])
@@ -743,8 +756,8 @@ class TestOscillatorPower(XtiTestCase):
         with quiet():
             e.sensor.fail.set()
             self.wait_departed(e)
-        self.assertEqual(e.osc_power(), {})
-        e.set_osc_power('T', False)
+        self.assertEqual(osc_power(e), {})
+        set_osc_power(e, 'T', False)
 
 
 class TestExtraSettings(XtiTestCase):
@@ -807,7 +820,7 @@ class TestExtraSettings(XtiTestCase):
                           status=Status.BAD_PARAM, params=[0]*6), None)
         with quiet() as err:
             e = self.attach()
-            self.assertEqual(e.osc_power(), {'T': True, 'P': True})
+            self.assertEqual(osc_power(e), {'T': True, 'P': True})
             self.assertNotIn('level', e.setting_values())
             self.assertIn('XTI-16-1: reading its settings failed: ',
                           err.getvalue())

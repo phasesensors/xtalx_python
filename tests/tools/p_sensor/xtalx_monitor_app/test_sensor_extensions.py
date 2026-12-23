@@ -6,27 +6,36 @@ from unittest import mock
 from PySide6.QtCore import Qt
 
 from xtalx.p_sensor import XHTISM, XHTISS, XTI, XTIHR
+from xtalx.p_sensor.xtihr import (XF_P_POWER_CONTROL, XF_T_POWER_CONTROL,
+                                  XPS_P_ENABLED, XPS_T_ENABLED)
 from xtalx.tools.p_sensor.xtalx_monitor_app.extension import extensions_for
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (KIND_XTI, Monitor,
                                                           SensorEntry)
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_extensions import (
-    FILTER_COEFS, XhtismExtension, XhtissExtension, XtihrExtension,
-    default_extensions)
+    FILTER_COEFS, OSC_SETTINGS, XhtismExtension, XhtissExtension,
+    XtihrExtension, default_extensions)
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_info import SensorInfoPanel
 
 from .qt_app import get_app
 
 
-def make_sensor(driver):
+BOTH_OSCS = XF_T_POWER_CONTROL | XF_P_POWER_CONTROL
+BOTH_ON   = XPS_T_ENABLED | XPS_P_ENABLED
+
+
+def make_sensor(driver, features=BOTH_OSCS, power_state=BOTH_ON):
     '''
-    Returns a stand-in for a sensor that driver made.
+    Returns a stand-in for a sensor that driver made.  An XTIHR has the
+    given features and power state.
     '''
     sensor = mock.create_autospec(driver, instance=True)
     sensor.fw_version_str = '0.9.5'
     sensor.git_sha1       = '9a8b7c6'
     sensor.report_id      = 1536
     if driver is XTIHR:
+        sensor.features = features
         sensor.get_iir_alpha_shift.return_value = (11, 9)
+        sensor.get_power_state.return_value     = power_state
     elif driver is XHTISS:
         sensor.get_flash_params.return_value = (9, 10, 250)
     elif driver is XHTISM:
@@ -134,3 +143,51 @@ class TestFilters(ExtensionTestCase):
         e = self.show(make_sensor(XTIHR))
         with self.assertRaises(ValueError):
             e.change_value(FILTER_COEFS, (1, 1))
+
+
+class TestOscillators(ExtensionTestCase):
+    def setUp(self):
+        super().setUp()
+        self.row = self.extensions[0].oscillators
+
+    def checked(self):
+        return {osc: b.isChecked() for osc, b in self.row.boxes.items()
+                if b.isVisible()}
+
+    def test_only_if_switchable(self):
+        for sensor in (make_sensor(XHTISS), make_sensor(XTI),
+                       make_sensor(XTIHR, features=0)):
+            self.show(sensor)
+            self.assertFalse(self.row.isVisible())
+        self.show(make_sensor(XTIHR, power_state=XPS_T_ENABLED))
+        self.assertEqual(self.checked(), {'T': True, 'P': False})
+
+        # Only those the sensor can switch.
+        e = self.show(make_sensor(XTIHR, features=XF_P_POWER_CONTROL))
+        self.assertEqual(self.checked(), {'P': True})
+
+        # Not once it has disconnected.
+        e.thread = None
+        self.panel.refresh()
+        self.assertFalse(self.row.isVisible())
+
+    def test_same_height_without(self):
+        h = self.panel.sizeHint().height()
+        self.show(make_sensor(XTIHR, features=0))
+        self.assertEqual(self.panel.sizeHint().height(), h)
+
+    def test_switching(self):
+        e = self.show(make_sensor(XTIHR))
+        self.row.boxes['T'].click()
+        self.assertEqual(e.setting_values()[OSC_SETTINGS['T']], False)
+        self.assertEqual(e.setting_values()[OSC_SETTINGS['P']], True)
+        e.settings.send_changes((), None)
+        e.sensor.set_t_oscillator_power.assert_called_once_with(False)
+        e.sensor.set_p_oscillator_power.assert_not_called()
+
+        # A change from elsewhere shows, and isn't taken for a click.
+        e.change_value(OSC_SETTINGS['T'], True)
+        with mock.patch.object(e, 'change_value') as change:
+            self.panel.refresh()
+        self.assertEqual(self.checked(), {'T': True, 'P': True})
+        change.assert_not_called()

@@ -4,18 +4,14 @@
 The sidebar's details of the selected sensor, in a "Sensor" section below
 the sensor list, for the user to report: its name, the adapter it is read
 through, if any, its firmware's version and git SHA-1, and its calibration
-report's ID.  For a sensor that can switch its oscillators on and off, it
-also has check boxes to do that, and Extensions add rows for each type of
-sensor.
+report's ID.  Extensions add rows for each type of sensor.
 '''
-from PySide6.QtCore import QEvent, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QAction, QPainter
-from PySide6.QtWidgets import (QApplication, QCheckBox, QGroupBox,
-                               QHBoxLayout, QLabel, QSizePolicy, QToolTip,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QGroupBox, QLabel, QSizePolicy,
+                               QToolTip, QVBoxLayout, QWidget)
 
 from .extension import extensions_for
-from .readers import OSCILLATORS
 
 
 # Shown for a value the sensor doesn't give.
@@ -28,8 +24,6 @@ SMALLER_PTS = 2
 GAP = 6
 
 NO_SENSOR = 'No sensor selected'
-
-OSC_NAMES = {'T': 'temperature', 'P': 'pressure'}
 
 
 def _value(v):
@@ -99,57 +93,16 @@ class ElidedLabel(QLabel):
         return super().event(event)
 
 
-class OscillatorRow(QWidget):
-    '''
-    A check box for each oscillator that a sensor can switch, checked if it
-    is on.  switched(osc, on) is emitted when the user clicks one, for one
-    of OSCILLATORS.
-    '''
-    switched = Signal(str, bool)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel('Oscillators:'))
-        self.boxes = {}
-        for osc in OSCILLATORS:
-            box = QCheckBox(osc)
-            box.setToolTip('Power the %s oscillator' % OSC_NAMES[osc])
-            # Clicking one leaves the keyboard focus on the plots, so that
-            # the Space key can't switch an oscillator by accident.
-            box.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            box.clicked.connect(
-                lambda on, osc=osc: self.switched.emit(osc, on))
-            self.boxes[osc] = box
-            layout.addWidget(box)
-        layout.addStretch(1)
-
-    def set_power(self, power):
-        '''
-        Shows power, as SensorEntry.osc_power() gives it, with only the
-        check boxes of the oscillators in it.  If there are none, hides the
-        row, but not the boxes, so that its height stays the same.
-        '''
-        # Setting what is already set does nothing, so repaints nothing.
-        self.setVisible(bool(power))
-        if power:
-            for osc, box in self.boxes.items():
-                box.setVisible(osc in power)
-                box.setChecked(power.get(osc, False))
-
-
 class SensorInfoPanel(QGroupBox):
     '''
     The selected sensor's details, in a section titled "Sensor", one per
     line, each elided to fit the sidebar, with a gap after the name and
-    "via" lines.  Below them is an OscillatorRow, only for a connected
-    sensor that can switch its oscillators, then the rows of each of
-    extensions, a list of Extensions, that is for the sensor, in order.
-    Call refresh() regularly to keep them up to date.  The panel is always
-    as high as the most it can show for any type of sensor, so that the
-    sensor list above it doesn't move as the selection changes.  Its
-    context menu copies the details in full, for pasting into a report.
+    "via" lines.  Below them are the rows of each of extensions, a list of
+    Extensions, that is for the sensor, in order.  Call refresh() regularly
+    to keep them up to date.  The panel is always as high as the most it can
+    show for any type of sensor, so that the sensor list above it doesn't
+    move as the selection changes.  Its context menu copies the details in
+    full, for pasting into a report.
     '''
     def __init__(self, parent=None, extensions=()):
         super().__init__('Sensor', parent)
@@ -168,11 +121,6 @@ class SensorInfoPanel(QGroupBox):
         layout.addSpacing(GAP)
         layout.addWidget(self.firmware)
         layout.addWidget(self.calibration)
-        self.oscillators = OscillatorRow()
-        self.oscillators.switched.connect(self._osc_switched)
-        layout.addWidget(self.oscillators)
-        self.base = [self.name, self.via, self.firmware, self.calibration,
-                     self.oscillators]
         # Each extension's rows, in a widget of their own.
         self.areas = {}
         for ext in extensions:
@@ -215,8 +163,7 @@ class SensorInfoPanel(QGroupBox):
     def refresh(self):
         '''
         Brings what is shown up to date with the sensor: its details, some
-        of which are read only after it connects, whether its oscillators
-        are on, if it can switch them, and the extensions' rows.
+        of which are read only after it connects, and the extensions' rows.
         '''
         entry = self.entry
         if entry is None:
@@ -226,7 +173,6 @@ class SensorInfoPanel(QGroupBox):
         if texts != self.texts:
             self.texts = texts
             self._show_texts(texts)
-        self.oscillators.set_power({} if entry is None else entry.osc_power())
         exts = self.shown_extensions()
         for ext in exts:
             ext.refresh(entry)
@@ -256,9 +202,6 @@ class SensorInfoPanel(QGroupBox):
         # The placeholder in the grey of disabled text.
         self.name.setEnabled(self.entry is not None)
 
-    def _osc_switched(self, osc, on):
-        self.entry.set_osc_power(osc, on)
-
     def _rows_height(self, layout):
         '''
         Returns the height of everything in an extension's layout, hidden or
@@ -287,8 +230,8 @@ class SensorInfoPanel(QGroupBox):
         layout  = self.layout()
         margins = (self.contentsMargins(), layout.contentsMargins())
         size.setHeight(sum(m.top() + m.bottom() for m in margins) + GAP +
-                       sum(w.sizeHint().height() for w in self.base) +
-                       layout.spacing() * (len(self.base) - 1) +
+                       sum(w.sizeHint().height() for w in self.labels) +
+                       layout.spacing() * (len(self.labels) - 1) +
                        self._extensions_height())
         return size
 

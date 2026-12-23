@@ -22,9 +22,8 @@ from .qt_app import get_app
 SHA1 = '3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39'
 
 
-def entry_for(name, sensor, adapter=None, power=()):
+def entry_for(name, sensor, adapter=None):
     return types.SimpleNamespace(name=name, sensor=sensor, adapter=adapter,
-                                 osc_power=lambda: dict(power),
                                  settings=SensorSettings(),
                                  setting_values=lambda: {})
 
@@ -43,17 +42,6 @@ def xti_entry():
 
 def fake_entry():
     return entry_for('FAKE-1', object())
-
-
-def xti16_entry(power):
-    '''
-    An XTI-16 whose oscillators are as power, a dictionary, says.
-    '''
-    sensor = types.SimpleNamespace(fw_version_str='0.9.1', git_sha1=SHA1,
-                                   report_id=None)
-    e = entry_for('XTI-16-1000492', sensor, power=power)
-    e.set_osc_power = power.__setitem__
-    return e
 
 
 class TestInfoTexts(unittest.TestCase):
@@ -150,52 +138,12 @@ class TestSensorInfoPanel(unittest.TestCase):
         # The same whatever is shown, with room for all of it.
         self.panel.set_entry(xhtiss_entry())
         h = self.panel.sizeHint().height()
-        for e in (xti_entry(), None, fake_entry(),
-                  xti16_entry({'T': True, 'P': True})):
+        for e in (xti_entry(), None, fake_entry()):
             self.panel.set_entry(e)
             self.assertEqual(self.panel.sizeHint().height(), h)
             self.assertEqual(self.panel.minimumSizeHint().height(), h)
             self.assertGreaterEqual(
                 h, self.panel.layout().totalSizeHint().height())
-
-    def checked(self):
-        return {osc: b.isChecked()
-                for osc, b in self.panel.oscillators.boxes.items()}
-
-    def test_oscillators_only_if_switchable(self):
-        for e in (None, xhtiss_entry(), xti_entry(), fake_entry()):
-            self.panel.set_entry(e)
-            self.assertFalse(self.panel.oscillators.isVisible())
-        self.panel.set_entry(xti16_entry({'T': True, 'P': False}))
-        self.assertTrue(self.panel.oscillators.isVisible())
-        self.assertEqual(self.checked(), {'T': True, 'P': False})
-
-        # Only those the sensor can switch.
-        self.panel.set_entry(xti16_entry({'P': True}))
-        self.assertEqual({osc: b.isVisible() for osc, b in
-                          self.panel.oscillators.boxes.items()},
-                         {'T': False, 'P': True})
-
-        # Not once it has disconnected.
-        self.panel.entry.osc_power = lambda: {}
-        self.panel.refresh()
-        self.assertFalse(self.panel.oscillators.isVisible())
-
-    def test_switching_oscillators(self):
-        power = {'T': True, 'P': True}
-        self.panel.set_entry(xti16_entry(power))
-        self.panel.oscillators.boxes['T'].click()
-        self.assertEqual(power, {'T': False, 'P': True})
-        self.panel.oscillators.boxes['T'].click()
-        self.panel.oscillators.boxes['P'].click()
-        self.assertEqual(power, {'T': True, 'P': False})
-
-        # A change from elsewhere shows, and isn't taken for a click.
-        self.panel.entry.set_osc_power = mock.Mock()
-        power.update(T=False, P=True)
-        self.panel.refresh()
-        self.assertEqual(self.checked(), {'T': False, 'P': True})
-        self.panel.entry.set_osc_power.assert_not_called()
 
     def test_via_smaller(self):
         self.assertEqual(self.panel.via.font().pointSizeF(),

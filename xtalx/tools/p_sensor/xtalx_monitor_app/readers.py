@@ -8,7 +8,6 @@ finds and reads the XHTISS or XHTIS-2 wired to it; plus the UsbScanner
 thread, which looks for new XTIs, SPIAs and MBAs.  Each reports to its
 entry, or to the Monitor, which runs them all.
 '''
-import functools
 import math
 import sys
 import threading
@@ -21,8 +20,6 @@ from xtalx.p_sensor.exception import XtalXException
 from xtalx.p_sensor.xhtiss_091 import DeadFirmwareException
 from xtalx.p_sensor.xhtiss_092 import (OpcodeMismatchError, ProtocolError,
                                        RXChecksumError)
-from xtalx.p_sensor.xtihr import (XF_P_POWER_CONTROL, XF_T_POWER_CONTROL,
-                                  XPS_P_ENABLED, XPS_T_ENABLED)
 from xtalx.tools.modbus import ModbusException, ResponseTimeoutException
 from xtalx.usbcmd import CommandException
 
@@ -48,14 +45,6 @@ STALE_READS        = 1
 # nothing for STALL_SECS or STALL_INTERVALS sample intervals, whichever is
 # longer, has departed.
 STALL_INTERVALS    = 3
-
-# The oscillators of a sensor, temperature and pressure; the features flag
-# that says an XTIHR's hardware can switch each on and off; the power
-# state flag that says it is on; and the name of the setting for its power.
-OSCILLATORS        = ('T', 'P')
-OSC_FEATURES       = {'T': XF_T_POWER_CONTROL, 'P': XF_P_POWER_CONTROL}
-OSC_STATES         = {'T': XPS_T_ENABLED, 'P': XPS_P_ENABLED}
-OSC_SETTINGS       = {'T': 't_oscillator', 'P': 'p_oscillator'}
 
 # Sensors on adapters.  A sensor needs VEXT_SETTLE_SECS after its power is
 # switched on before it answers.  An adapter with no working sensor tries
@@ -256,40 +245,10 @@ class XtiHiResThread(XtiThread):
     Reads an XTIHR, an XTI running the hi-res firmware, as XtiThread does,
     but allowing for its sample interval before deciding that it has
     departed (see STALL_INTERVALS).
-
-    It also adds the power of each oscillator that the sensor can switch
-    (see OSC_FEATURES) to its settings.
     '''
     def __init__(self, entry, dispose):
         super().__init__(entry, dispose)
         self.interval_secs = 0
-
-    def add_osc_settings(self):
-        '''
-        Asks the sensor which of the oscillators it can switch are on, and
-        adds a setting for each.
-        '''
-        xtihr   = self.entry.sensor
-        setters = {'T': xtihr.set_t_oscillator_power,
-                   'P': xtihr.set_p_oscillator_power}
-        oscs    = [osc for osc in OSCILLATORS
-                   if xtihr.features & OSC_FEATURES[osc]]
-        if not oscs:
-            return
-        state = xtihr.get_power_state()
-        for osc in oscs:
-            self.entry.settings.add(
-                OSC_SETTINGS[osc], bool(state & OSC_STATES[osc]),
-                functools.partial(self.switch_osc, osc, setters[osc]),
-                functools.partial(self.describe_osc, osc))
-
-    def switch_osc(self, osc, setter, on):
-        setter(on)
-        self.entry.osc_switched(osc, on)
-
-    @staticmethod
-    def describe_osc(osc, on):
-        return 'switching the %s oscillator %s' % (osc, 'on' if on else 'off')
 
     def stall_secs(self):
         return max(STALL_SECS, STALL_INTERVALS * self.interval_secs)
@@ -297,7 +256,6 @@ class XtiHiResThread(XtiThread):
     def read_loop(self):
         self.interval_secs = (self.entry.sensor.get_sample_interval_ms() /
                               1000)
-        self.add_osc_settings()
         super().read_loop()
 
 

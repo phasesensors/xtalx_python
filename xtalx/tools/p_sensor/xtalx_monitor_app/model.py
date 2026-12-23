@@ -43,9 +43,8 @@ from xtalx.tools.simulation import (PressureController, PressureSensor,
 
 from . import tiers
 from .history import History, Sample
-from .readers import (OSC_SETTINGS, AdapterThread, MbaThread, SensorThread,
-                      SpiaThread, UsbScanner, XtiHiResThread, XtiThread,
-                      report_error)
+from .readers import (AdapterThread, MbaThread, SensorThread, SpiaThread,
+                      UsbScanner, XtiHiResThread, XtiThread, report_error)
 from .sensor_settings import SensorSettings
 from .usb_devices import (USB_MBA, USB_SPIA, USB_XTI, USB_XTIHR,
                           XTALX_USB_IDS, claim_interfaces, usb_kind)
@@ -259,22 +258,6 @@ class SensorEntry:
         '''
         if self.connected:
             self.settings.change_value(setting, value)
-
-    def osc_power(self):
-        '''
-        Returns whether each oscillator that the sensor can switch is on:
-        none if it isn't connected.
-        '''
-        values = self.setting_values()
-        return {osc: values[name] for osc, name in OSC_SETTINGS.items()
-                if name in values}
-
-    def set_osc_power(self, osc, on):
-        '''
-        Switches one of the sensor's oscillators on or off, if it is in
-        osc_power().
-        '''
-        self.change_value(OSC_SETTINGS[osc], on)
 
     def _stamp(self, time_ns):
         '''
