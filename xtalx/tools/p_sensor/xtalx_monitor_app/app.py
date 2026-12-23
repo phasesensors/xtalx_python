@@ -495,7 +495,7 @@ class MainWindow(QMainWindow):
         changed = False
         found   = m.attach_found()
         lost    = []
-        for event in m.poll_spia_events():
+        for event in m.poll_adapter_events():
             if event[0] == 'attached':
                 found.append(event[1:])
             else:
