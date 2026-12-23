@@ -157,7 +157,9 @@ XHTISS or an XHTIS-2, the adapter it's on.  For those and for an XTI with
 the hi-res firmware it also shows the coefficients of the filters for the
 temperature (T) and pressure (P) crystals.  A sensor that can switch its T
 and P oscillators off and on, such as an XTI-16, also has check boxes there
-to do that, for testing.  Above the list:
+to do that, for testing.  A sensor that connects is selected by itself,
+unless another was selected in the last 10 seconds or the mouse is over its
+details.  Above the list:
 
 - **Show** switches the plots between pressure and temperature (PSI and
   °C) and the sensors' crystal frequencies.

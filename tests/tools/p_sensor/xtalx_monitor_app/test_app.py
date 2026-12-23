@@ -5,6 +5,7 @@ import io
 import math
 import os
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -15,11 +16,12 @@ from xtalx.tools.p_sensor.xtalx_monitor_app import app as app_module
 from xtalx.tools.p_sensor.xtalx_monitor_app import make_app
 from xtalx.tools.p_sensor.xtalx_monitor_app import settings
 from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
-    APP_NAME, BUNDLE_ID, COMBO_MIN_CHARS, GB, MainWindow,
-    default_memory_limit, default_memory_text, memory_limit_bytes,
+    APP_NAME, BUNDLE_ID, COMBO_MIN_CHARS, GB, SELECT_HOLD_SECS,
+    MainWindow, default_memory_limit, default_memory_text, memory_limit_bytes,
     open_settings, parse_args, wait_for_recorders)
 from xtalx.tools.p_sensor.xtalx_monitor_app.history import Sample
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import HISTORY_RATE_HZ
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import (HISTORY_RATE_HZ,
+                                                          KIND_XTI)
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_info import NO_SENSOR
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     PRESSURE_ROLE, WIDEST_NAME)
@@ -184,6 +186,69 @@ class TestMainWindow(unittest.TestCase):
         self.assertEqual(w.info.calibration.text(), 'Calibration ID: 1536')
         w.sensors.list.clearSelection()
         self.assertEqual(w.info.name.text(), NO_SENSOR)
+
+    def plug(self, w, *names, report_id=1536):
+        '''
+        Connects real sensors, new ones or ones seen before, all found by
+        the same update of the window.  Returns their entries.
+        '''
+        m     = w.monitor
+        found = []
+        for name in names:
+            sensor = types.SimpleNamespace(serial_num=name,
+                                           report_id=report_id)
+            entry, is_new = m._entry_for(sensor, KIND_XTI)
+            entry.discard_for(0)
+            entry.thread = mock.Mock(error=None)
+            found.append((entry, is_new))
+        with mock.patch.object(m, 'attach_found', return_value=found):
+            w._update()
+        return [e for e, _ in found]
+
+    @staticmethod
+    def unplug(w, entry):
+        entry.thread.is_alive.return_value = False
+        w._update()
+
+    def test_connecting_selects(self):
+        w = self.make_window()
+
+        # The first one found stays selected as the others appear.
+        a, _ = self.plug(w, 'XTI-7-1', 'XTI-7-2')
+        self.plug(w, 'XTI-7-3')
+        self.assertIs(w.sensors.selected_entry(), a)
+        self.assertEqual(w.info.name.text(), 'XTI-7-1')
+
+        # Later on, one that connects is selected, whether new or not.
+        w.selected_at -= SELECT_HOLD_SECS
+        d, = self.plug(w, 'XTI-7-4')
+        self.assertIs(w.sensors.selected_entry(), d)
+        self.assertEqual(w.info.name.text(), 'XTI-7-4')
+        self.unplug(w, a)
+        self.assertIs(w.sensors.selected_entry(), d)
+        w.selected_at -= SELECT_HOLD_SECS
+        self.plug(w, 'XTI-7-1')
+        self.assertIs(w.sensors.selected_entry(), a)
+
+        # One that connects while selected holds the selection too.
+        w.selected_at -= SELECT_HOLD_SECS
+        self.unplug(w, a)
+        self.plug(w, 'XTI-7-1', 'XTI-7-5')
+        self.assertIs(w.sensors.selected_entry(), a)
+
+    def test_connecting_leaves_users_selection(self):
+        w = self.make_window()
+        _, b = self.plug(w, 'XTI-7-1', 'XTI-7-2')
+        w.selected_at -= SELECT_HOLD_SECS
+        w.sensors.list.setCurrentItem(w.sensors.items[b])
+        self.plug(w, 'XTI-7-3')
+        self.assertIs(w.sensors.selected_entry(), b)
+
+        # Nor while the mouse is over its details, however long.
+        w.selected_at -= SELECT_HOLD_SECS
+        with mock.patch.object(w.info, 'underMouse', return_value=True):
+            self.plug(w, 'XTI-7-4')
+        self.assertIs(w.sensors.selected_entry(), b)
 
     def test_mode_combo(self):
         w = self.make_window()

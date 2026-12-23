@@ -54,6 +54,10 @@ SAVE_POLL_MS      = 200
 ABOUT_ICON_SIZE   = 64
 # The fewest characters the sidebar's combo boxes show.
 COMBO_MIN_CHARS   = 8
+# A sensor that connects is selected by itself only if the selection hasn't
+# changed for this long, so that at startup the first sensor found stays
+# selected while the rest appear.
+SELECT_HOLD_SECS  = 10
 
 MINUTE = 60
 HOUR   = 60 * MINUTE
@@ -163,6 +167,8 @@ class MainWindow(QMainWindow):
                                  follow_secs=follow_secs)
         self.sensors = SensorListPanel(can_add=fake_support)
         self.info    = SensorInfoPanel()
+        # When the sensor list's selection last changed.
+        self.selected_at = time.monotonic()
         self.ctl     = ControllerPanel() if fake_support else None
 
         # Sidebar: the view selector above the sensor list, and the selected
@@ -226,6 +232,7 @@ class MainWindow(QMainWindow):
         self.sensors.visibility_changed.connect(self._visibility_changed)
         self.sensors.selection_changed.connect(self._update_buttons)
         self.sensors.selection_changed.connect(self._update_info)
+        self.sensors.selection_changed.connect(self._selection_changed)
         self.sensors.plus_clicked.connect(self._plus)
         self.sensors.minus_clicked.connect(self._minus)
         if self.ctl is not None:
@@ -372,6 +379,24 @@ class MainWindow(QMainWindow):
             minus_tip = None
         self.sensors.set_button_tips(plus_tip, minus_tip)
 
+    def _selection_changed(self):
+        self.selected_at = time.monotonic()
+
+    def _select_connected(self, entry):
+        '''
+        Selects a real sensor that has just connected, to show its details.
+        Leaves another one selected if it was selected in the last
+        SELECT_HOLD_SECS, by the user or by connecting, or if the mouse is
+        over its details, where the user may be about to click.
+        '''
+        now = time.monotonic()
+        if self.sensors.selected_entry() not in (None, entry):
+            if (now - self.selected_at < SELECT_HOLD_SECS or
+                    self.info.underMouse()):
+                return
+        self.sensors.select_entry(entry)
+        self.selected_at = now
+
     def _update_info(self):
         '''
         Shows the selected sensor's details, which change when it
@@ -506,6 +531,7 @@ class MainWindow(QMainWindow):
                 self.sensors.add_entry(entry)
             else:
                 self.sensors.set_connected(entry, True)
+            self._select_connected(entry)
             self.statusBar().showMessage('%s connected.' % entry.name, 5000)
             changed = True
         for entry in lost:

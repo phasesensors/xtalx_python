@@ -732,6 +732,9 @@ class SensorListPanel(QWidget):
             self.list.viewport().repaint(self.pressure_region)
             self.pressure_region = QRegion()
 
+    def select_entry(self, entry):
+        self.list.setCurrentItem(self.items[entry])
+
     def selected_entry(self):
         items = self.list.selectedItems()
         return items[0].data(ENTRY_ROLE) if items else None
