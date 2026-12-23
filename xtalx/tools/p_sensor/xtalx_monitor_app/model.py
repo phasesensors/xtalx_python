@@ -8,19 +8,19 @@ Each sensor, simulated or real, has an entry holding its history and its
 own reading thread.  Threads hand their readings over through the entry's
 pending list; the GUI drains it from the Qt main thread.
 
-Real sensors are XTIs, connected directly to USB, and XHTISSs, connected
-through SPIA USB-to-SPI adapters.  An XTI running the hi-res firmware, an
-XTIHR, has a driver and a reader thread of its own, but is otherwise an
-XTI like any other.
+Real sensors are XTIs, connected directly to USB, and XHTISSs and
+XHTIS-2s, connected through adapters: SPIAs (USB-to-SPI) and MBAs
+(USB-to-Modbus) respectively.  An XTI running the hi-res firmware, an
+XTIHR, has a driver and a reader thread of its own, but is otherwise an XTI
+like any other.
 
-A scanner thread claims every XTI and SPIA on the USB bus greedily and
+A scanner thread claims every XTI and adapter on the USB bus greedily and
 hands it to the GUI thread.  An XTI is attached to its entry (a new one, or
 the existing entry for its serial number if it was seen before) and gets a
 reader thread; a reader that hits any error marks its sensor as departed,
-and the next scan that finds it again reconnects it.  Each SPIA gets a
-thread of its own, which powers its sensor, looks for an XHTISS on it, and
-reads the XHTISS while it is there.  The reader threads are in the readers
-module.
+and the next scan that finds it again reconnects it.  Each adapter gets a
+thread of its own, which powers its sensor, looks for it, and reads it while
+it is there.  The reader threads are in the readers module.
 '''
 import math
 import random
@@ -31,6 +31,7 @@ import numpy as np
 import usb.core
 import usb.util
 
+import xtalx.modbus_adapter
 import xtalx.p_sensor
 import xtalx.spi_adapter
 import xtalx.tools.usb
@@ -42,26 +43,16 @@ from xtalx.tools.simulation import (PressureController, PressureSensor,
 
 from . import tiers
 from .history import History, Sample
-from .readers import (SensorThread, SpiaThread, UsbScanner, XtiHiResThread,
-                      XtiThread, report_error)
+from .readers import (AdapterThread, MbaThread, SensorThread, SpiaThread,
+                      UsbScanner, XtiHiResThread, XtiThread, report_error)
+from .usb_devices import (USB_MBA, USB_SPIA, USB_XTI, USB_XTIHR,
+                          XTALX_USB_IDS, claim_interfaces, usb_kind)
 
 
 SAMPLE_PERIOD_SECS = 0.1
 FULL_SCALE_PSI     = 10000
 
-# The USB device class that says only "vendor-specific": every XtalX product
-# has it.
-USB_VENDOR_SPECIFIC_CLASS = 0xFF
-
-# Real sensors.  All XtalX products share one USB vendor and product ID,
-# so usb_kind() tells them apart; see there.  The bus is scanned every
-# SCAN_PERIOD_SECS.
-XTALX_USB_IDS      = {'idVendor': 0x0483, 'idProduct': 0xA34E}
-SHARED_SUBCLASS    = 0x00
-XTI_SUBCLASS       = 0x0E
-XTIHR_SUBCLASS     = 0x13
-SPIA_SUBCLASS      = 0x0D
-XTI_PRODUCT        = 'XtalX'
+# The USB bus is scanned for real sensors every SCAN_PERIOD_SECS.
 SCAN_PERIOD_SECS   = 1
 
 # The values of a reading that depend on each oscillator, as Sample's fields
@@ -78,12 +69,12 @@ POINT_KEYS = {'pressure_psi':  'pressure_psi',
 KIND_FAKE   = 'fake'
 KIND_XTI    = 'xti'
 KIND_XHTISS = 'xhtiss'
+KIND_XHTISM = 'xhtism'
 
-# What a USB device is.  XTIs and XTIHRs both get KIND_XTI entries, so that
-# an XTI whose firmware is changed from one to the other keeps its entry.
-USB_XTI   = 'xti'
-USB_XTIHR = 'xtihr'
-USB_SPIA  = 'spia'
+# The adapters that sensors can be wired to, by what usb_kind() says they
+# are, with the thread that runs one and the kind of its sensors.
+ADAPTERS = {USB_SPIA: (SpiaThread, KIND_XHTISS),
+            USB_MBA:  (MbaThread, KIND_XHTISM)}
 
 # Each new fake sensor gets errors drawn uniformly from these ranges: an
 # offset and a slope (relative to ambient) giving up to about 1.5 PSI of
@@ -135,41 +126,6 @@ def show_all_target(state):
     and otherwise hides them all.  Returns the visibility to apply.
     '''
     return state == SHOW_NONE
-
-
-def usb_kind(dev):
-    '''
-    Returns USB_XTI, USB_XTIHR or USB_SPIA if dev, a USB device with the
-    XtalX vendor and product ID, is an XTI, an XTIHR or a SPIA, else None.
-    All XtalX devices are vendor-specific (class 0xFF).  Newer firmware
-    gives each product its own device sub-class (0x0E for XTIs, 0x13 for
-    XTIHRs, 0x0D for SPIAs), so no string needs reading.  Firmware from
-    before that, for several products, shares sub-class 0x00, where only the
-    product string ("XtalX" for an XTI) tells them apart; reading it costs
-    USB traffic, so it is read only then.  That includes 1.0.9, the standard
-    XTI firmware.
-    '''
-    if dev.bDeviceClass != USB_VENDOR_SPECIFIC_CLASS:
-        return None
-    if dev.bDeviceSubClass == XTI_SUBCLASS:
-        return USB_XTI
-    if dev.bDeviceSubClass == XTIHR_SUBCLASS:
-        return USB_XTIHR
-    if dev.bDeviceSubClass == SPIA_SUBCLASS:
-        return USB_SPIA
-    if dev.bDeviceSubClass == SHARED_SUBCLASS:
-        return USB_XTI if dev.product == XTI_PRODUCT else None
-    return None
-
-
-def claim_interfaces(dev):
-    '''
-    Claims every interface of dev's active configuration, so that this
-    program has the device to itself.  Raises a USBError (access denied)
-    if another program has already claimed one.
-    '''
-    for intf in dev.get_active_configuration():
-        usb.util.claim_interface(dev, intf.bInterfaceNumber)
 
 
 def _nan(v):
@@ -225,9 +181,12 @@ class SensorEntry:
     '''
     A sensor known to the monitor, connected or not.  Its history stays
     after it disconnects and resumes in the same series if it reconnects.
-    kind is KIND_FAKE, KIND_XTI or KIND_XHTISS.  error is the exception
-    that made the sensor depart, if it did.  adapter is the serial number
-    of the SPIA an XHTISS was last read through, or None.
+    kind is one of the KIND_ constants.  error is the exception that made
+    the sensor depart, if it did.  adapter is the serial number of the
+    adapter the sensor was last read through, or None.  filter_coefs is the
+    coefficients (T, P) of the sensor's filters for its two frequencies,
+    set by the reading thread when the sensor connects, or None if it
+    doesn't give them (or hasn't yet).
 
     Readings posted before discard_until (a time.monotonic() time) are
     dropped: not kept, plotted or recorded.  A sensor just powered on gives
@@ -266,6 +225,7 @@ class SensorEntry:
         self.color     = None
         self.last_ns   = 0
         self.adapter   = None
+        self.filter_coefs  = None
         self.discard_until = 0
         self.osc_until     = {}
         self.last_dropped   = set()
@@ -444,32 +404,36 @@ class Monitor:
     thread reads the sensor, so that one sensor is never read from two
     threads at once (FakeSensor.time_ns_increasing() isn't thread-safe).
 
-    Real sensors are XTIs and XHTISSs, named by their serial numbers.
-    After start_scanning(), a scanner thread claims every XTI and SPIA it
-    finds that the monitor isn't already using and queues it.  The GUI
-    thread calls:
+    Real sensors are XTIs, XHTISSs and XHTIS-2s, named by their serial
+    numbers.  After start_scanning(), a scanner thread claims every XTI and
+    adapter (SPIA or MBA) it finds that the monitor isn't already using and
+    queues it.  The GUI thread calls:
       - attach_found(), to start reading the queued XTIs and running the
-        queued SPIAs;
-      - poll_spia_events(), to attach the XHTISSs that SPIA threads have
-        found to their entries, and to mark the ones they have lost;
+        queued adapters;
+      - poll_adapter_events(), to attach the sensors that adapter threads
+        have found to their entries, and to mark the ones they have lost;
       - poll_departures(), to finish off the threads that have failed.
     A real sensor can't be disconnected by the user while it is running.
 
-    find_usb, make_xti, make_xtihr, make_spia, make_prober, make_xhtiss,
-    claim and dispose are the functions used to find candidate USB devices,
-    open one as an XTI, an XTIHR or a SPIA, make a prober for XHTISSs on a
-    SPIA, open the XHTISS a probe found, claim a device's interfaces and
-    release a USB device; tests replace them.  scan_usb() is called from the
-    scanner thread, post_spia_event(), make_prober() and make_xhtiss() from
-    SPIA threads, and everything else from one thread (the GUI's).
+    find_usb, make_xti, make_xtihr, make_spia, make_mba, make_prober,
+    make_xhtiss, make_xhtism, claim and dispose are the functions used to
+    find candidate USB devices, open one as an XTI, an XTIHR, a SPIA or an
+    MBA, make a prober for XHTISSs on a SPIA, open the XHTISS a probe found,
+    open the XHTIS-2 on an MBA, claim a device's interfaces and release a
+    USB device; tests replace them.  scan_usb() is called from the scanner
+    thread, post_adapter_event(), make_prober(), make_xhtiss() and
+    make_xhtism() from adapter threads, and everything else from one thread
+    (the GUI's).
     '''
     def __init__(self, period=SAMPLE_PERIOD_SECS, seed=None,
                  full_scale_psi=FULL_SCALE_PSI, history_secs=0,
                  find_usb=None, make_xti=xtalx.p_sensor.XTI,
                  make_xtihr=xtalx.p_sensor.XTIHR,
                  make_spia=xtalx.spi_adapter.SPIA,
+                 make_mba=xtalx.modbus_adapter.MBA,
                  make_prober=xtalx.p_sensor.XHTISSProber,
-                 make_xhtiss=xtalx.p_sensor.XHTISS, claim=claim_interfaces,
+                 make_xhtiss=xtalx.p_sensor.XHTISS,
+                 make_xhtism=xtalx.p_sensor.XHTISM, claim=claim_interfaces,
                  dispose=usb.util.dispose_resources, recorders=(),
                  record_fakes=False, history_limit=None,
                  memory_limit=None, discard_secs=0, discard_osc=False):
@@ -496,22 +460,24 @@ class Monitor:
         self.make_xti    = make_xti
         self.make_xtihr  = make_xtihr
         self.make_spia   = make_spia
+        self.make_mba    = make_mba
         self.make_prober = make_prober
         self.make_xhtiss = make_xhtiss
+        self.make_xhtism = make_xhtism
         self.claim       = claim
         self.dispose     = dispose
         self.scanner     = None
-        self.spias       = {}
+        self.adapters    = {}
 
-        # claimed maps the serial number of each XTI or SPIA that is queued
-        # or in use to its USB (bus, address); found holds the (kind, device)
-        # pairs the scanner has opened for the GUI thread to start using, and
-        # spia_events the events SPIA threads have posted for it.  All are
-        # shared with other threads, under usb_lock.
-        self.usb_lock    = threading.Lock()
-        self.claimed     = {}
-        self.found       = []
-        self.spia_events = []
+        # claimed maps the serial number of each XTI or adapter that is
+        # queued or in use to its USB (bus, address); found holds the (kind,
+        # device) pairs the scanner has opened for the GUI thread to start
+        # using, and adapter_events the events adapter threads have posted
+        # for it.  All are shared with other threads, under usb_lock.
+        self.usb_lock       = threading.Lock()
+        self.claimed        = {}
+        self.found          = []
+        self.adapter_events = []
 
         # USB addresses the scanner failed to identify or open, so that each
         # failure is reported only once.  Only the scanner thread uses it.
@@ -601,7 +567,7 @@ class Monitor:
     # Real sensors.
     def start_scanning(self, period=SCAN_PERIOD_SECS):
         '''
-        Starts looking for XTIs and SPIAs every period seconds.
+        Starts looking for XTIs and adapters every period seconds.
         '''
         assert self.scanner is None
         self.scanner = UsbScanner(self, period)
@@ -609,7 +575,7 @@ class Monitor:
 
     def scan_usb(self, stop_event=None):
         '''
-        Opens and claims every XTI and SPIA on the bus that isn't already
+        Opens and claims every XTI and adapter on the bus that isn't already
         queued or in use, and queues it for attach_found().  Devices the
         monitor already owns are recognised by their USB address and left
         untouched.  A device that can't be identified, opened or claimed
@@ -649,8 +615,10 @@ class Monitor:
                     obj._set_measurement_config()
                 elif kind == USB_XTIHR:
                     obj = self.make_xtihr(dev)
-                else:
+                elif kind == USB_SPIA:
                     obj = self.make_spia(dev)
+                else:
+                    obj = self.make_mba(dev)
                 self.claim(dev)
             except Exception as e:
                 self._scan_failed(addr, e)
@@ -682,7 +650,7 @@ class Monitor:
     def attach_found(self):
         '''
         Starts using the devices the scanner has queued: reading each XTI,
-        and running each SPIA in a SpiaThread.  An XTI seen before
+        and running each adapter in its thread.  An XTI seen before
         reconnects to its existing entry; otherwise a new entry is added.
         Returns a list of (entry, is_new) pairs for the XTIs.
         '''
@@ -691,9 +659,10 @@ class Monitor:
 
         attached = []
         for kind, obj in found:
-            if kind == USB_SPIA:
-                t = SpiaThread(self, obj)
-                self.spias[obj.serial_num] = t
+            if kind in ADAPTERS:
+                adapter_class, sensor_kind = ADAPTERS[kind]
+                t = adapter_class(self, obj, sensor_kind)
+                self.adapters[obj.serial_num] = t
                 t.start()
                 continue
 
@@ -719,7 +688,8 @@ class Monitor:
             self._apply_limits()
         else:
             entry.sensor = sensor
-        entry.error = None
+        entry.error        = None
+        entry.filter_coefs = None
         return entry, is_new
 
     def find_entry(self, name, kind):
@@ -728,31 +698,31 @@ class Monitor:
                 return e
         return None
 
-    def post_spia_event(self, event):
+    def post_adapter_event(self, event):
         '''
-        Queues an event from a SPIA thread for poll_spia_events().
+        Queues an event from an adapter thread for poll_adapter_events().
         '''
         with self.usb_lock:
-            self.spia_events.append(event)
+            self.adapter_events.append(event)
 
-    def poll_spia_events(self):
+    def poll_adapter_events(self):
         '''
-        Handles the events SPIA threads have posted: attaches each XHTISS
+        Handles the events adapter threads have posted: attaches each sensor
         they have found to its entry (a new one, or the existing entry for
-        its serial number), and marks the entries of the XHTISSs they have
+        its serial number), and marks the entries of the sensors they have
         lost as disconnected.  Returns a list of ('attached', entry, is_new)
         and ('lost', entry) tuples.
         '''
         with self.usb_lock:
-            events, self.spia_events = self.spia_events, []
+            events, self.adapter_events = self.adapter_events, []
 
         results = []
         for event in events:
             if event[0] == 'attach':
-                _, t, xhtiss = event
-                entry, is_new = self._entry_for(xhtiss, KIND_XHTISS)
+                _, t, sensor = event
+                entry, is_new = self._entry_for(sensor, t.sensor_kind)
                 entry.thread  = t
-                entry.adapter = t.spia.serial_num
+                entry.adapter = t.adapter.serial_num
                 entry.discard_for(self.discard_secs)
                 t.entry       = entry
                 t.attached.set()
@@ -767,7 +737,7 @@ class Monitor:
 
     def poll_departures(self):
         '''
-        Finishes off the reading threads, XTI and SPIA, that have ended by
+        Finishes off the reading and adapter threads that have ended by
         themselves, recording why in entry.error for the sensors they were
         reading.  Returns the entries that departed.
         '''
@@ -780,18 +750,18 @@ class Monitor:
                 e.error  = t.error
                 self._release(e)
                 departed.append(e)
-        for sn, t in list(self.spias.items()):
+        for sn, t in list(self.adapters.items()):
             if not t.is_alive():
                 t.join()
-                del self.spias[sn]
+                del self.adapters[sn]
                 with self.usb_lock:
                     self.claimed.pop(sn, None)
         return departed
 
     def _release(self, entry):
         '''
-        Lets the scanner claim an XTI's serial number again.  (A SPIA's is
-        released when its thread ends.)
+        Lets the scanner claim an XTI's serial number again.  (An
+        adapter's is released when its thread ends.)
         '''
         if entry.kind == KIND_XTI:
             with self.usb_lock:
@@ -800,16 +770,17 @@ class Monitor:
     # Both kinds.
     def disconnect(self, entry):
         '''
-        Stops reading a sensor and marks a gap in its history.  An XHTISS
-        can't be disconnected while its SPIA is reading it.
+        Stops reading a sensor and marks a gap in its history.  A sensor
+        on an adapter can't be disconnected while the adapter is reading it.
         '''
         if entry is self.controller_entry:
             raise ValueError("Can't disconnect the controller's sensor.")
         t = entry.thread
         if t is None:
             return
-        if entry.kind == KIND_XHTISS:
-            raise ValueError("Can't disconnect an XHTISS that is running.")
+        if isinstance(t, AdapterThread):
+            raise ValueError("Can't disconnect a sensor on an adapter while "
+                             "it is running.")
         t.stop()
         t.join()
         entry.thread = None
@@ -936,9 +907,9 @@ class Monitor:
 
     def shutdown(self):
         '''
-        Stops and joins the scanner, then every reading and SPIA thread, and
-        releases any devices that were found but not used.  Safe to call more
-        than once.
+        Stops and joins the scanner, then every reading and adapter thread,
+        and releases any devices that were found but not used.  Safe to call
+        more than once.
         '''
         # The scanner sends commands while opening devices, so it stops
         # first.
@@ -948,19 +919,19 @@ class Monitor:
             self.scanner = None
 
         threads = [e.thread for e in self.entries if e.thread is not None]
-        threads += [t for t in self.spias.values() if t not in threads]
+        threads += [t for t in self.adapters.values() if t not in threads]
         for t in threads:
             t.stop()
         for t in threads:
             t.join()
         for e in self.entries:
             e.thread = None
-        self.spias.clear()
+        self.adapters.clear()
 
         with self.usb_lock:
             found, self.found = self.found, []
             self.claimed.clear()
-            self.spia_events.clear()
+            self.adapter_events.clear()
         for _, obj in found:
             try:
                 self.dispose(obj.usb_dev)

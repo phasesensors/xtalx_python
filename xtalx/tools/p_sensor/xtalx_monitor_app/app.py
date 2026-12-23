@@ -2,8 +2,8 @@
 # All rights reserved.
 '''
 Monitors several XtalX pressure sensors at once: every XTI on the USB bus
-(XTIHRs too) and every XHTISS on a SPIA (USB-to-SPI adapter), claimed as
-they appear.
+(XTIHRs too), every XHTISS on a SPIA (USB-to-SPI adapter) and every XHTIS-2
+on an MBA (USB-to-Modbus adapter), claimed as they appear.
 
 For testing, --enable-fake-support adds any number of simulated sensors
 measuring one simulated vessel whose pressure is set by a simulated
@@ -54,6 +54,10 @@ SAVE_POLL_MS      = 200
 ABOUT_ICON_SIZE   = 64
 # The fewest characters the sidebar's combo boxes show.
 COMBO_MIN_CHARS   = 8
+# A sensor that connects is selected by itself only if the selection hasn't
+# changed for this long, so that at startup the first sensor found stays
+# selected while the rest appear.
+SELECT_HOLD_SECS  = 10
 
 MINUTE = 60
 HOUR   = 60 * MINUTE
@@ -163,6 +167,8 @@ class MainWindow(QMainWindow):
                                  follow_secs=follow_secs)
         self.sensors = SensorListPanel(can_add=fake_support)
         self.info    = SensorInfoPanel()
+        # When the sensor list's selection last changed.
+        self.selected_at = time.monotonic()
         self.ctl     = ControllerPanel() if fake_support else None
 
         # Sidebar: the view selector above the sensor list, and the selected
@@ -216,6 +222,9 @@ class MainWindow(QMainWindow):
         if self.ctl is not None:
             cl.addWidget(self.ctl)
         self.setCentralWidget(central)
+        # The plots' keys work as soon as the window opens; by default the
+        # sensor list would get the keyboard focus.
+        self.plots.widget.setFocus()
 
         # What's under the mouse, in fixed fields; sensors connecting and
         # leaving are shown as temporary messages, which cover it until
@@ -226,6 +235,7 @@ class MainWindow(QMainWindow):
         self.sensors.visibility_changed.connect(self._visibility_changed)
         self.sensors.selection_changed.connect(self._update_buttons)
         self.sensors.selection_changed.connect(self._update_info)
+        self.sensors.selection_changed.connect(self._selection_changed)
         self.sensors.plus_clicked.connect(self._plus)
         self.sensors.minus_clicked.connect(self._minus)
         if self.ctl is not None:
@@ -372,10 +382,28 @@ class MainWindow(QMainWindow):
             minus_tip = None
         self.sensors.set_button_tips(plus_tip, minus_tip)
 
+    def _selection_changed(self):
+        self.selected_at = time.monotonic()
+
+    def _select_connected(self, entry):
+        '''
+        Selects a real sensor that has just connected, to show its details.
+        Leaves another one selected if it was selected in the last
+        SELECT_HOLD_SECS, by the user or by connecting, or if the mouse is
+        over its details, where the user may be about to click.
+        '''
+        now = time.monotonic()
+        if self.sensors.selected_entry() not in (None, entry):
+            if (now - self.selected_at < SELECT_HOLD_SECS or
+                    self.info.underMouse()):
+                return
+        self.sensors.select_entry(entry)
+        self.selected_at = now
+
     def _update_info(self):
         '''
         Shows the selected sensor's details, which change when it
-        reconnects (as another SPIA, or with new firmware).
+        reconnects (on another adapter, or with new firmware).
         '''
         self.info.set_entry(self.sensors.selected_entry())
 
@@ -426,7 +454,7 @@ class MainWindow(QMainWindow):
         box.setInformativeText(
             '<p>Version %s</p>'
             '<p>Monitors XtalX pressure sensors: XTIs and XTIHRs on USB, '
-            'and XHTISSs on SPI adapters.</p>'
+            'XHTISSs on SPI adapters, and XHTIS-2s on Modbus adapters.</p>'
             '<p>Copyright © 2026 Phase Advanced Sensor Systems, Inc.</p>'
             % version())
         box.exec()
@@ -487,15 +515,15 @@ class MainWindow(QMainWindow):
 
     def _update_real_sensors(self):
         '''
-        Starts using the XTIs and SPIAs the scanner has found, shows the
-        XHTISSs the SPIAs have found, and greys out the sensors that have
+        Starts using the XTIs and adapters the scanner has found, shows the
+        sensors the adapters have found, and greys out the sensors that have
         been lost or have departed.
         '''
         m       = self.monitor
         changed = False
         found   = m.attach_found()
         lost    = []
-        for event in m.poll_spia_events():
+        for event in m.poll_adapter_events():
             if event[0] == 'attached':
                 found.append(event[1:])
             else:
@@ -506,6 +534,7 @@ class MainWindow(QMainWindow):
                 self.sensors.add_entry(entry)
             else:
                 self.sensors.set_connected(entry, True)
+            self._select_connected(entry)
             self.statusBar().showMessage('%s connected.' % entry.name, 5000)
             changed = True
         for entry in lost:
@@ -518,14 +547,28 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage('%s departed: %s'
                                          % (entry.name, entry.error), 10000)
             changed = True
+        if found:
+            self._show_uncalibrated([entry for entry, _ in found])
         if changed:
             self._sensors_changed()
+
+    def _show_uncalibrated(self, found):
+        '''
+        Shows the frequencies if the only sensor connected is one of found,
+        those that have just connected, and has no calibration, as it has
+        nothing else to show.
+        '''
+        connected = [e for e in self.monitor.entries if e.connected]
+        if (len(connected) == 1 and connected[0] in found and
+                connected[0].uncalibrated):
+            self.mode_combo.setCurrentIndex(
+                self.mode_combo.findData(MODE_FREQS))
 
     def _update(self):
         self._update_real_sensors()
         for entry in self.monitor.entries:
             self._drain(entry)
-        self.info.update_osc_power()
+        self.info.refresh()
         # Before the plots' paint, which glotlib2 asks for through the
         # event loop, so the two aren't repainted together (see
         # SensorListPanel.repaint_pressures()).
@@ -710,8 +753,9 @@ def parse_args(argv=None):
                              'recordings much faster but more roughly.'
                              % MSAA)
     parser.add_argument('--no-usb', action='store_true',
-                        help="Don't look for real sensors (XTIs, XTIHRs, and "
-                             "XHTISSs on SPIAs) on USB.")
+                        help="Don't look for real sensors (XTIs, XTIHRs, "
+                             "XHTISSs on SPIAs, and XHTIS-2s on MBAs) on "
+                             "USB.")
     args, qt_args = parser.parse_known_args(argv)
     if not args.enable_fake_support:
         for name in ('sensors', 'seed', 'history'):

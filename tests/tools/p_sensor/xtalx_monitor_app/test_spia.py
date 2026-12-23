@@ -2,7 +2,6 @@
 # All rights reserved.
 import errno
 import time
-import unittest
 from unittest import mock
 
 import usb.core
@@ -11,10 +10,13 @@ from xtalx.p_sensor import xhtiss_091, xhtiss_092
 from xtalx.p_sensor.exception import XtalXException
 from xtalx.p_sensor.xhtiss_092 import RXChecksumError
 from xtalx.tools.p_sensor.xtalx_monitor_app import readers
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
-    KIND_XHTISS, USB_SPIA, Monitor, usb_kind)
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import (KIND_XHTISS,
+                                                          Monitor)
 from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
+from xtalx.tools.p_sensor.xtalx_monitor_app.usb_devices import (USB_SPIA,
+                                                                usb_kind)
 
+from .adapter_case import AdapterTestCase
 from .test_model import wait_for
 from .test_xti import FakeUsbDev, quiet
 
@@ -138,7 +140,7 @@ class FakeXhtiss:
         wiring.opened += 1
 
     def get_flash_params(self):
-        return 9, 9, self.wiring.sample_ms
+        return 9, 10, self.wiring.sample_ms
 
     def read_measurement(self):
         self.bus.transact(bytes(35))
@@ -151,7 +153,7 @@ class FakeXhtiss:
         return FakeMeasurement(*w.reading())
 
 
-class SpiaTestCase(unittest.TestCase):
+class SpiaTestCase(AdapterTestCase):
     def setUp(self):
         patches = [mock.patch.object(readers, 'VEXT_SETTLE_SECS', 0.01),
                    mock.patch.object(readers, 'SENSOR_RETRY_SECS', 0.02),
@@ -185,38 +187,6 @@ class SpiaTestCase(unittest.TestCase):
         self.bus.append(dev)
         return dev
 
-    def start(self):
-        '''
-        Scans and starts the SPIA threads found; returns the threads.
-        '''
-        self.monitor.scan_usb()
-        self.assertEqual(self.monitor.attach_found(), [])
-        return list(self.monitor.spias.values())
-
-    def start_one(self):
-        '''
-        Scans and starts the one SPIA found; returns its thread.
-        '''
-        threads = self.start()
-        self.assertEqual(len(threads), 1)
-        return threads[0]
-
-    def wait_event(self, kind):
-        '''
-        Waits for a SPIA event of the given kind and returns it.
-        '''
-        events = []
-
-        def got():
-            events.extend(self.monitor.poll_spia_events())
-            return any(e[0] == kind for e in events)
-        wait_for(got)
-        return next(e for e in events if e[0] == kind)
-
-    def samples(self, entry):
-        entry.drain()
-        return [s for s in entry.history if not s.is_gap()]
-
     def attach(self):
         '''
         Plugs in a SPIA with a sensor, starts it and returns the sensor's
@@ -240,11 +210,11 @@ class TestSpiaScanning(SpiaTestCase):
         dev = self.plug_spia()
         t = self.start_one()
         self.assertTrue(t.is_alive())
-        self.assertIs(t.spia.usb_dev, dev)
+        self.assertIs(t.adapter.usb_dev, dev)
         self.assertEqual(self.monitor.claimed, {'XSPI-2-1': (1, 5)})
         self.assertEqual(self.monitor.entries, [])
-        wait_for(lambda: t.spia.vext)
-        self.assertEqual(t.spia.vext, [True])
+        wait_for(lambda: t.adapter.vext)
+        self.assertEqual(t.adapter.vext, [True])
 
     def test_owned_spia_left_untouched(self):
         dev = self.plug_spia()
@@ -263,7 +233,8 @@ class TestXhtissReading(SpiaTestCase):
         self.assertEqual(entry.kind, KIND_XHTISS)
         self.assertTrue(entry.connected)
         self.assertTrue(entry.is_real)
-        self.assertIs(entry.thread, self.monitor.spias['XSPI-2-1'])
+        self.assertIs(entry.thread, self.monitor.adapters['XSPI-2-1'])
+        self.assertEqual(entry.filter_coefs, (9, 10))
 
     def test_discard_after_attaching(self):
         self.monitor.set_discard_secs(5)
@@ -312,7 +283,7 @@ class TestXhtissReading(SpiaTestCase):
         wait_for(lambda: len(self.samples(entry)) >= n + 3)
         self.assertEqual(t.noise_errors, 5)
         self.assertTrue(entry.connected)
-        self.assertEqual(self.monitor.poll_spia_events(), [])
+        self.assertEqual(self.monitor.poll_adapter_events(), [])
 
     def test_no_sensor_retried(self):
         # Nothing on the terminals: the SPIA quietly probes once every
@@ -323,7 +294,7 @@ class TestXhtissReading(SpiaTestCase):
         with quiet() as err:
             t = self.start_one()
             time.sleep(0.2)
-            self.assertEqual(self.monitor.poll_spia_events(), [])
+            self.assertEqual(self.monitor.poll_adapter_events(), [])
         self.assertEqual(err.getvalue(), '')
         self.assertTrue(t.is_alive())
         self.assertGreaterEqual(wiring.probes, 3)
@@ -339,7 +310,7 @@ class TestXhtissReading(SpiaTestCase):
         with quiet() as err:
             self.start()
             time.sleep(0.15)
-            self.assertEqual(self.monitor.poll_spia_events(), [])
+            self.assertEqual(self.monitor.poll_adapter_events(), [])
         self.assertEqual(err.getvalue(), 'XSPI-2-1: no sensor: Invalid ID '
                                          'response\n')
         wiring.open_error = None
@@ -367,10 +338,10 @@ class TestXhtissReading(SpiaTestCase):
         wiring = self.dead_wiring()
         with quiet() as err:
             t = self.start_one()
-            wait_for(lambda: len(t.spia.vext) >= 5)
-            self.assertEqual(self.monitor.poll_spia_events(), [])
-        self.assertEqual(t.spia.vext[:5], [True, False, True, False, True])
-        self.assertEqual(t.spia.vext_probes[:5], [0, 10, 10, 20, 20])
+            wait_for(lambda: len(t.adapter.vext) >= 5)
+            self.assertEqual(self.monitor.poll_adapter_events(), [])
+        self.assertEqual(t.adapter.vext[:5], [True, False, True, False, True])
+        self.assertEqual(t.adapter.vext_probes[:5], [0, 10, 10, 20, 20])
         self.assertEqual(err.getvalue(), 'XSPI-2-1: no sensor: '
                                          'DeadFirmwareException()\n')
         self.assertEqual(wiring.opened, 0)
@@ -381,7 +352,7 @@ class TestXhtissReading(SpiaTestCase):
             t = self.start_one()
             _, entry, _ = self.wait_event('attached')
         self.assertEqual(entry.name, 'XHTISS-2-1')
-        self.assertEqual(t.spia.vext, [True, False, True])
+        self.assertEqual(t.adapter.vext, [True, False, True])
         self.assertEqual(wiring.probes, 11)
         self.assertEqual(err.getvalue(), 'XSPI-2-1: no sensor: '
                                          'DeadFirmwareException()\n')
@@ -448,9 +419,9 @@ class TestSpiaDeparture(SpiaTestCase):
     def test_usb_error_departs_spia_and_sensor(self):
         entry = self.attach()
         t     = entry.thread
-        dev   = t.spia.usb_dev
+        dev   = t.adapter.usb_dev
         with quiet() as err:
-            t.spia.failed = True
+            t.adapter.failed = True
             wait_for(lambda: not t.is_alive())
         self.assertEqual(err.getvalue(),
                          'XSPI-2-1 departed: [Errno None] Other error\n')
@@ -459,7 +430,7 @@ class TestSpiaDeparture(SpiaTestCase):
         self.assertIsInstance(entry.error, usb.core.USBError)
         entry.drain()
         self.assertTrue(entry.latest().is_gap())
-        self.assertEqual(self.monitor.spias, {})
+        self.assertEqual(self.monitor.adapters, {})
         self.assertEqual(self.monitor.claimed, {})
         self.assertIn(dev, self.disposed)
 
@@ -475,10 +446,10 @@ class TestSpiaDeparture(SpiaTestCase):
         self.plug_spia(wiring=Wiring(serial=None))
         t = self.start_one()
         with quiet():
-            t.spia.failed = True
+            t.adapter.failed = True
             wait_for(lambda: not t.is_alive())
         self.assertEqual(self.monitor.poll_departures(), [])
-        self.assertEqual(self.monitor.spias, {})
+        self.assertEqual(self.monitor.adapters, {})
         self.assertEqual(self.monitor.claimed, {})
 
     def test_shutdown_while_probing(self):
@@ -495,8 +466,8 @@ class TestSpiaDeparture(SpiaTestCase):
             self.assertFalse(t.is_alive())
             self.assertLess(time.monotonic() - t0, 0.5)
         self.assertEqual(wiring.probes, 1)
-        self.assertEqual(self.monitor.spias, {})
-        self.assertIn(t.spia.usb_dev, self.disposed)
+        self.assertEqual(self.monitor.adapters, {})
+        self.assertIn(t.adapter.usb_dev, self.disposed)
 
     def test_shutdown_while_power_cycling(self):
         # Shutting down ends the wait with the sensor's power off at once.
@@ -505,12 +476,12 @@ class TestSpiaDeparture(SpiaTestCase):
         self.plug_spia(wiring=wiring)
         with mock.patch.object(readers, 'POWER_CYCLE_SECS', 10), quiet():
             t = self.start_one()
-            wait_for(lambda: False in t.spia.vext)
+            wait_for(lambda: False in t.adapter.vext)
             t0 = time.monotonic()
             self.monitor.shutdown()
             self.assertFalse(t.is_alive())
             self.assertLess(time.monotonic() - t0, 0.5)
-        self.assertEqual(t.spia.vext, [True, False])
+        self.assertEqual(t.adapter.vext, [True, False])
         self.assertIsNone(t.error)
 
     def test_shutdown_while_reading(self):
@@ -532,5 +503,5 @@ class TestHeldSpia(SpiaTestCase):
         with quiet() as err:
             self.monitor.scan_usb()
         self.assertEqual(self.monitor.attach_found(), [])
-        self.assertEqual(self.monitor.spias, {})
+        self.assertEqual(self.monitor.adapters, {})
         self.assertIn('Access denied', err.getvalue())
