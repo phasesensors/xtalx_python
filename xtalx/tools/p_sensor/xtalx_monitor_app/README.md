@@ -162,7 +162,8 @@ unless another was selected in the last 10 seconds or the mouse is over its
 details.  Above the list:
 
 - **Show** switches the plots between pressure and temperature (PSI and
-  °C) and the sensors' crystal frequencies.
+  °C) and the sensors' crystal frequencies.  It switches to frequencies by
+  itself when a sensor with no calibration connects and is the only one.
 - **Follow** sets how much recent time the plots show while following.
 
 The bottom of the window shows the time and value under the mouse.

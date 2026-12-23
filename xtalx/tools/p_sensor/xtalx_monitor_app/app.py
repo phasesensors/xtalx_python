@@ -544,8 +544,22 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage('%s departed: %s'
                                          % (entry.name, entry.error), 10000)
             changed = True
+        if found:
+            self._show_uncalibrated([entry for entry, _ in found])
         if changed:
             self._sensors_changed()
+
+    def _show_uncalibrated(self, found):
+        '''
+        Shows the frequencies if the only sensor connected is one of found,
+        those that have just connected, and has no calibration, as it has
+        nothing else to show.
+        '''
+        connected = [e for e in self.monitor.entries if e.connected]
+        if (len(connected) == 1 and connected[0] in found and
+                connected[0].uncalibrated):
+            self.mode_combo.setCurrentIndex(
+                self.mode_combo.findData(MODE_FREQS))
 
     def _update(self):
         self._update_real_sensors()

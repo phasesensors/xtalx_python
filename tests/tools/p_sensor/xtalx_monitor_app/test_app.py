@@ -25,7 +25,8 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.model import (HISTORY_RATE_HZ,
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_info import NO_SENSOR
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     PRESSURE_ROLE, WIDEST_NAME)
-from xtalx.tools.p_sensor.xtalx_monitor_app.plots import MSAA
+from xtalx.tools.p_sensor.xtalx_monitor_app.plots import (MODE_FREQS,
+                                                          MODE_VALUES, MSAA)
 
 from .qt_app import get_app
 from .test_settings import temp_settings
@@ -249,6 +250,33 @@ class TestMainWindow(unittest.TestCase):
         with mock.patch.object(w.info, 'underMouse', return_value=True):
             self.plug(w, 'XTI-7-4')
         self.assertIs(w.sensors.selected_entry(), b)
+
+    def test_uncalibrated_shows_frequencies(self):
+        w = self.make_window()
+
+        # Not for a calibrated sensor, nor an uncalibrated one beside it.
+        a, = self.plug(w, 'XTI-7-1')
+        self.assertEqual(w.plots.mode, MODE_VALUES)
+        b, = self.plug(w, 'XTI-7-2', report_id=None)
+        self.assertEqual(w.plots.mode, MODE_VALUES)
+
+        # A disconnected sensor doesn't count.
+        self.unplug(w, a)
+        self.unplug(w, b)
+        self.assertEqual(w.plots.mode, MODE_VALUES)
+        self.plug(w, 'XTI-7-2', report_id=None)
+        self.assertEqual(w.plots.mode, MODE_FREQS)
+        self.assertEqual(w.mode_combo.currentData(), MODE_FREQS)
+
+        # The user can switch back.
+        w.mode_combo.setCurrentIndex(w.mode_combo.findData(MODE_VALUES))
+        w._update()
+        self.assertEqual(w.plots.mode, MODE_VALUES)
+
+    def test_two_uncalibrated_together(self):
+        w = self.make_window()
+        self.plug(w, 'XTI-7-1', 'XTI-7-2', report_id=None)
+        self.assertEqual(w.plots.mode, MODE_VALUES)
 
     def test_mode_combo(self):
         w = self.make_window()
