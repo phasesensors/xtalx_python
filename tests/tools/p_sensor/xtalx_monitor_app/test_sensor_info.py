@@ -6,10 +6,15 @@ from unittest import mock
 
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QHelpEvent
+from PySide6.QtWidgets import QCheckBox
 
 from xtalx.tools.p_sensor.xtalx_monitor_app import sensor_info
+from xtalx.tools.p_sensor.xtalx_monitor_app.extension import (Extension,
+                                                              merge_drivers)
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_info import (
     GAP, NO_SENSOR, SMALLER_PTS, ElidedLabel, SensorInfoPanel, info_texts)
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_settings import \
+    SensorSettings
 
 from .qt_app import get_app
 
@@ -20,7 +25,9 @@ SHA1 = '3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39'
 def entry_for(name, sensor, adapter=None, power=(), filter_coefs=None):
     return types.SimpleNamespace(name=name, sensor=sensor, adapter=adapter,
                                  filter_coefs=filter_coefs,
-                                 osc_power=lambda: dict(power))
+                                 osc_power=lambda: dict(power),
+                                 settings=SensorSettings(),
+                                 setting_values=lambda: {})
 
 
 def xhtiss_entry():
@@ -137,7 +144,7 @@ class TestSensorInfoPanel(unittest.TestCase):
             'Calibration ID: 1536\nFilter coefficients: T 9, P 10' % SHA1)
 
         self.panel.set_entry(xti_entry())
-        self.assertEqual(self.panel.details,
+        self.assertEqual(self.panel.details(),
                          'XTI-7-1000035\n1.1.3 (9a8b7c6)\n'
                          'Calibration ID: \N{EN DASH}')
         self.panel.set_entry(None)
@@ -152,7 +159,7 @@ class TestSensorInfoPanel(unittest.TestCase):
         e.filter_coefs = (0, 9)
         self.panel.refresh()
         self.assertEqual(self.shown()[4], 'Filter coefficients: T 0, P 9')
-        self.assertIn('Filter coefficients: T 0, P 9', self.panel.details)
+        self.assertIn('Filter coefficients: T 0, P 9', self.panel.details())
 
     def test_same_height(self):
         # The same whatever is shown, with room for all of it.
@@ -216,6 +223,149 @@ class TestSensorInfoPanel(unittest.TestCase):
         self.panel.set_entry(xhtiss_entry())
         self.assertEqual(self.panel.sizeHint().width(), w)
         self.assertEqual(self.panel.minimumSizeHint().width(), m)
+
+
+class Gauge:
+    pass
+
+
+class TurboGauge(Gauge):
+    pass
+
+
+class BoxExtension(Extension):
+    '''
+    Adds a check box for a setting to the details of a Gauge.
+    '''
+    sensor_class = Gauge
+
+    def __init__(self, name='zero'):
+        self.name = name
+        self.box  = None
+        self.open = False
+
+    def add_rows(self, panel, layout):
+        self.box = QCheckBox(self.name)
+        self.box.clicked.connect(
+            lambda on: panel.entry.change_value(self.name, on))
+        layout.addWidget(self.box)
+
+    def refresh(self, entry):
+        values = entry.setting_values()
+        self.box.setVisible(self.name in values)
+        self.box.setChecked(values.get(self.name, False))
+
+    def details(self, entry):
+        return ['%s: %s' % (self.name, entry.setting_values()[self.name])]
+
+    def in_use(self):
+        return self.open
+
+
+class TurboExtension(BoxExtension):
+    sensor_class = TurboGauge
+
+
+def gauge_entry(sensor, values, adapter=None):
+    e = entry_for('GAUGE-1', sensor, adapter)
+    e.setting_values = lambda: dict(values)
+    e.change_value   = values.__setitem__
+    return e
+
+
+class TestExtensions(unittest.TestCase):
+    def setUp(self):
+        self.app   = get_app()
+        self.zero  = BoxExtension()
+        self.turbo = TurboExtension('turbo')
+        self.panel = self.make_panel(self.zero, self.turbo)
+
+    def make_panel(self, *extensions):
+        panel = SensorInfoPanel(extensions=extensions)
+        panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        panel.show()
+        self.addCleanup(panel.deleteLater)
+        self.addCleanup(panel.close)
+        return panel
+
+    def shown(self):
+        return [e.name for e in (self.zero, self.turbo) if e.box.isVisible()]
+
+    def test_shown_for_its_class(self):
+        # And for a subclass of it.
+        on = {'zero': True, 'turbo': True}
+        self.assertEqual(self.shown(), [])
+        self.panel.set_entry(gauge_entry(Gauge(), on))
+        self.assertEqual(self.shown(), ['zero'])
+        self.assertTrue(self.panel.details().endswith('\nzero: True'))
+        self.panel.set_entry(gauge_entry(TurboGauge(), on))
+        self.assertEqual(self.shown(), ['zero', 'turbo'])
+        self.assertTrue(
+            self.panel.details().endswith('\nzero: True\nturbo: True'))
+        for e in (xti_entry(), None):
+            self.panel.set_entry(e)
+            self.assertEqual(self.shown(), [])
+
+    def test_refreshed(self):
+        values = {'zero': True}
+        self.panel.set_entry(gauge_entry(Gauge(), values))
+        self.assertTrue(self.zero.box.isChecked())
+        values['zero'] = False
+        self.panel.refresh()
+        self.assertFalse(self.zero.box.isChecked())
+        values.clear()
+        self.panel.refresh()
+        self.assertEqual(self.shown(), [])
+
+    def test_changing(self):
+        values = {'zero': False}
+        self.panel.set_entry(gauge_entry(Gauge(), values))
+        self.zero.box.click()
+        self.assertEqual(values, {'zero': True})
+
+    def test_same_height(self):
+        # With room for everything a sensor may show.
+        on = {'zero': True, 'turbo': True}
+        h  = self.panel.sizeHint().height()
+        for e in (None, xti_entry(), xhtiss_entry(),
+                  gauge_entry(Gauge(), on),
+                  gauge_entry(TurboGauge(), on, adapter='XSPI-2-1'),
+                  gauge_entry(TurboGauge(), {})):
+            self.panel.set_entry(e)
+            self.app.processEvents()
+            self.assertEqual(self.panel.sizeHint().height(), h)
+            self.assertEqual(self.panel.minimumSizeHint().height(), h)
+            self.assertGreaterEqual(
+                h, self.panel.layout().totalSizeHint().height())
+
+    def test_height_of_the_tallest(self):
+        # Not of every extension together: no sensor is of both classes.
+        row = self.zero.box.sizeHint().height()
+        h   = self.make_panel().sizeHint().height()
+        other = BoxExtension()
+        other.sensor_class = dict
+        for exts, rows in (((BoxExtension(), other), 1),
+                           ((BoxExtension(), TurboExtension()), 2),
+                           ((TurboExtension(), other), 1)):
+            extra = self.make_panel(*exts).sizeHint().height() - h
+            self.assertGreaterEqual(extra, rows * row)
+            self.assertLess(extra, (rows + 1) * row)
+
+    def test_in_use(self):
+        self.assertFalse(self.panel.in_use())
+        with mock.patch.object(self.panel, 'underMouse', return_value=True):
+            self.assertTrue(self.panel.in_use())
+        self.turbo.open = True
+        self.assertTrue(self.panel.in_use())
+
+    def test_drivers(self):
+        self.zero.drivers  = {'make_xti': 1}
+        self.turbo.drivers = {'make_spia': 2}
+        self.assertEqual(merge_drivers([self.zero, self.turbo]),
+                         {'make_xti': 1, 'make_spia': 2})
+        self.turbo.drivers = {'make_xti': 2}
+        with self.assertRaises(ValueError):
+            merge_drivers([self.zero, self.turbo])
 
 
 class TestElidedLabel(unittest.TestCase):

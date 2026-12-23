@@ -435,6 +435,8 @@ class Monitor:
         have found to their entries, and to mark the ones they have lost;
       - poll_departures(), to finish off the threads that have failed.
     A real sensor can't be disconnected by the user while it is running.
+    extensions, a list of Extensions, may add settings to each when it
+    connects.
 
     find_usb, make_xti, make_xtihr, make_spia, make_mba, make_prober,
     make_xhtiss, make_xhtism, claim and dispose are the functions used to
@@ -457,10 +459,12 @@ class Monitor:
                  make_xhtism=xtalx.p_sensor.XHTISM, claim=claim_interfaces,
                  dispose=usb.util.dispose_resources, recorders=(),
                  record_fakes=False, history_limit=None,
-                 memory_limit=None, discard_secs=0, discard_osc=False):
+                 memory_limit=None, discard_secs=0, discard_osc=False,
+                 extensions=()):
         self.period            = period
         self.discard_secs      = discard_secs
         self.discard_osc       = discard_osc
+        self.extensions        = list(extensions)
         self.rng               = random.Random(seed)
         self.history_secs      = history_secs
         self.history_limit     = history_limit

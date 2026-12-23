@@ -28,6 +28,7 @@ from xtalx.macos import activity, bundle
 from xtalx.tools.memory import physical_memory
 
 from . import diagnostics, model, settings, tiers
+from .extension import merge_drivers
 from .controller_panel import ControllerPanel
 from .history import latest_reading
 from .make_icon import ICON_PNG
@@ -92,10 +93,12 @@ class MainWindow(QMainWindow):
     sensors (at least one, for the controller), seeded with seed, and shows
     the '+' button and the controller's panel; without it, the fake
     sensors, vessel and controller don't appear at all, and ctl is None.
+    extensions is as for main().
     '''
     def __init__(self, nsensors=1, seed=None, scan_usb=True,
                  fake_support=False, history_secs=0, msaa=MSAA,
-                 qsettings=None, history_limit=None, memory_limit=None):
+                 qsettings=None, history_limit=None, memory_limit=None,
+                 extensions=()):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
@@ -161,12 +164,14 @@ class MainWindow(QMainWindow):
                                      history_limit=history_limit,
                                      memory_limit=memory_limit,
                                      discard_secs=discard_secs,
-                                     discard_osc=discard_osc)
+                                     discard_osc=discard_osc,
+                                     extensions=extensions,
+                                     **merge_drivers(extensions))
         follow_secs  = self._load_follow_secs()
         self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns,
                                  follow_secs=follow_secs)
         self.sensors = SensorListPanel(can_add=fake_support)
-        self.info    = SensorInfoPanel()
+        self.info    = SensorInfoPanel(extensions=extensions)
         # When the sensor list's selection last changed.
         self.selected_at = time.monotonic()
         self.ctl     = ControllerPanel() if fake_support else None
@@ -389,13 +394,13 @@ class MainWindow(QMainWindow):
         '''
         Selects a real sensor that has just connected, to show its details.
         Leaves another one selected if it was selected in the last
-        SELECT_HOLD_SECS, by the user or by connecting, or if the mouse is
-        over its details, where the user may be about to click.
+        SELECT_HOLD_SECS, by the user or by connecting, or if its details
+        are in use: the user may be about to click there.
         '''
         now = time.monotonic()
         if self.sensors.selected_entry() not in (None, entry):
             if (now - self.selected_at < SELECT_HOLD_SECS or
-                    self.info.underMouse()):
+                    self.info.in_use()):
                 return
         self.sensors.select_entry(entry)
         self.selected_at = now
@@ -776,7 +781,11 @@ def parse_args(argv=None):
     return args, qt_args
 
 
-def main(argv=None):
+def main(argv=None, extensions=()):
+    '''
+    Runs the monitor.  A program built on it can pass Extensions of its own,
+    to add settings to its sensors and rows for them to their details.
+    '''
     args, qt_args = parse_args(argv)
 
     # Sets the samples for every GL context, so before the QApplication.
@@ -801,7 +810,8 @@ def main(argv=None):
                      fake_support=args.enable_fake_support,
                      history_secs=args.history, msaa=args.msaa,
                      qsettings=qs, history_limit=args.history_limit,
-                     memory_limit=memory_limit_bytes(args.memory_limit, qs))
+                     memory_limit=memory_limit_bytes(args.memory_limit, qs),
+                     extensions=extensions)
     # SIGUSR1 writes a diagnostics dump; see the diagnostics module.
     diag = diagnostics.DumpOnSignal(w.diagnostics_summary,
                                     lambda f: QTimer.singleShot(0, f))

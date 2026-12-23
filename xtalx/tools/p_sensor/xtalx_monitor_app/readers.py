@@ -26,6 +26,8 @@ from xtalx.p_sensor.xtihr import (XF_P_POWER_CONTROL, XF_T_POWER_CONTROL,
 from xtalx.tools.modbus import ModbusException, ResponseTimeoutException
 from xtalx.usbcmd import CommandException
 
+from .extension import extensions_for
+
 
 # XTI readers use short USB timeouts so they notice a stop request
 # promptly, and treat a sensor that sends nothing for STALL_SECS as
@@ -113,6 +115,20 @@ def report_error(what, e, expected):
     else:
         print('%s:' % what, file=sys.stderr)
         traceback.print_exception(e, file=sys.stderr)
+
+
+def add_settings(entry, errors):
+    '''
+    Has each of the monitor's extensions for entry's sensor, which has just
+    connected, add its settings, reporting one that fails with one of
+    errors.  Called from its reading thread.
+    '''
+    for ext in extensions_for(entry.monitor.extensions, entry.sensor):
+        try:
+            ext.add_settings(entry, entry.settings)
+        except errors as e:
+            report_error('%s: reading its settings failed' % entry.name, e,
+                         errors)
 
 
 def send_settings(entry, errors):
@@ -208,6 +224,7 @@ class XtiThread(ReaderThread):
         return STALL_SECS
 
     def read_loop(self):
+        add_settings(self.entry, CommandException)
         xti   = self.entry.sensor
         last  = time.monotonic()
         stale = STALE_READS
@@ -472,6 +489,7 @@ class SpiaThread(AdapterThread):
             self.entry.filter_coefs = (t_c, p_c)
         except NOISE_ERRORS:
             sample_ms = 0
+        add_settings(self.entry, NOISE_ERRORS)
         period   = (sample_ms or DEFAULT_SAMPLE_MS) / 1000
         last_new = time.monotonic()
         taken    = None
@@ -479,6 +497,7 @@ class SpiaThread(AdapterThread):
             if time.monotonic() - last_new >= XHTISS_STALL_SECS:
                 raise SensorStalled('No new reading for %g seconds.'
                                     % XHTISS_STALL_SECS)
+            send_settings(self.entry, NOISE_ERRORS)
             try:
                 m = sensor.read_measurement()
             except NOISE_ERRORS:
@@ -532,8 +551,10 @@ class MbaThread(AdapterThread):
             self.entry.filter_coefs = sensor.get_coefficients()
         except ModbusException:
             self.noise_errors += 1
+        add_settings(self.entry, ModbusException)
         due = last = time.monotonic()
         while True:
+            send_settings(self.entry, ModbusException)
             try:
                 m    = sensor.read_measurement()
                 last = time.monotonic()

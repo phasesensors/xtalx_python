@@ -18,7 +18,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.usb_devices import (USB_SPIA,
 
 from .adapter_case import AdapterTestCase
 from .test_model import wait_for
-from .test_xti import FakeUsbDev, quiet
+from .test_xti import FakeUsbDev, LevelExtension, quiet
 
 
 SAMPLE_MS = 40
@@ -235,6 +235,24 @@ class TestXhtissReading(SpiaTestCase):
         self.assertTrue(entry.is_real)
         self.assertIs(entry.thread, self.monitor.adapters['XSPI-2-1'])
         self.assertEqual(entry.filter_coefs, (9, 10))
+
+    def test_extra_settings(self):
+        ext   = LevelExtension()
+        self.monitor.extensions.append(ext)
+        entry = self.attach()
+        self.assertEqual(entry.setting_values(), {'level': 1})
+        entry.change_value('level', 2)
+        wait_for(lambda: ext.sent)
+        self.assertEqual(ext.sent, [('XHTISS-2-1', 2, entry.thread)])
+
+        # An error changing one doesn't lose the sensor.
+        ext.error = RXChecksumError(b'', b'', 0)
+        with quiet() as err:
+            entry.change_value('level', 3)
+            wait_for(lambda: entry.setting_values()['level'] == 2)
+            wait_for(err.getvalue)
+        self.assertIn('setting level to 3 failed', err.getvalue())
+        self.assertTrue(entry.connected)
 
     def test_discard_after_attaching(self):
         self.monitor.set_discard_secs(5)

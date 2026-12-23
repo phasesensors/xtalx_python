@@ -18,7 +18,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.usb_devices import (USB_MBA,
 
 from .adapter_case import AdapterTestCase
 from .test_model import ListRecorder, wait_for
-from .test_xti import FakeUsbDev, quiet
+from .test_xti import FakeUsbDev, LevelExtension, quiet
 
 
 POLL_SECS  = 0.02
@@ -175,6 +175,24 @@ class TestMba(AdapterTestCase):
         period = (xacts[n + 20] - xacts[n]) / 20
         self.assertGreater(period, POLL_SECS * 0.95)
         self.assertLess(period, POLL_SECS * 1.5)
+
+    def test_extra_settings(self):
+        ext   = LevelExtension()
+        self.monitor.extensions.append(ext)
+        entry = self.attach()
+        self.assertEqual(entry.setting_values(), {'level': 1})
+        entry.change_value('level', 2)
+        wait_for(lambda: ext.sent)
+        self.assertEqual(ext.sent, [('XHTIS-2-1', 2, entry.thread)])
+
+        # An error changing one doesn't lose the sensor.
+        ext.error = BadCRCException(b'', None)
+        with quiet() as err:
+            entry.change_value('level', 3)
+            wait_for(lambda: entry.setting_values()['level'] == 2)
+            wait_for(err.getvalue)
+        self.assertIn('setting level to 3 failed', err.getvalue())
+        self.assertTrue(entry.connected)
 
     def test_discard_after_attaching(self):
         self.monitor.set_discard_secs(5)
