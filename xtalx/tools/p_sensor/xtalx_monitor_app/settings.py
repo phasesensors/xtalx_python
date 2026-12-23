@@ -2,10 +2,10 @@
 # All rights reserved.
 '''
 The monitor's saved settings: whether each recording destination is on,
-the memory limit for the sensors' readings, and how long to drop a
-sensor's readings for after it connects.  They are kept in a
-QSettings, which main() makes for the application (on macOS, a file in
-~/Library/Preferences).
+the memory limit for the sensors' readings, how long to drop a sensor's
+readings for after it connects, and whether to when one of its oscillators
+is switched on too.  They are kept in a QSettings, which main() makes for
+the application (on macOS, a file in ~/Library/Preferences).
 '''
 import math
 
@@ -50,6 +50,7 @@ GB = 2**30
 DEFAULT_DISCARD_SECS = 3.0
 MAX_DISCARD_SECS     = 5.0
 DISCARD_STEP_SECS    = 0.1
+DEFAULT_DISCARD_OSC  = True
 
 
 def load_enabled(qs, dest):
@@ -112,4 +113,22 @@ def save_discard_secs(qs, secs):
     seconds, in the QSettings qs.
     '''
     qs.setValue('filtering/discard_secs', float(secs))
+    qs.sync()
+
+
+def load_discard_osc(qs):
+    '''
+    Returns whether to drop the values that depend on an oscillator after
+    it is switched on, as saved in the QSettings qs, or DEFAULT_DISCARD_OSC
+    if nothing is saved.
+    '''
+    return qs.value('filtering/discard_osc', DEFAULT_DISCARD_OSC, type=bool)
+
+
+def save_discard_osc(qs, discard_osc):
+    '''
+    Saves whether to drop the values that depend on an oscillator after it
+    is switched on in the QSettings qs.
+    '''
+    qs.setValue('filtering/discard_osc', bool(discard_osc))
     qs.sync()

@@ -14,6 +14,15 @@ CMD_EP       = 0x01
 RSP_EP       = 0x81
 TELEMETRY_EP = 0x82
 
+# Feature flags.
+XF_T_POWER_CONTROL  = (1 << 0)
+XF_P_POWER_CONTROL  = (1 << 1)
+
+# Power states.
+XPS_T_ENABLED       = (1 << 0)
+XPS_P_ENABLED       = (1 << 1)
+XPS_LHP_ENABLED     = (1 << 2)
+
 
 class Opcode(IntEnum):
     # Getters and setters for flash parameters.  These return whatever is in
@@ -25,6 +34,7 @@ class Opcode(IntEnum):
     GET_IIR_ALPHA_SHIFT     = 0x103
     SET_LHP_PID_PARAMS      = 0x104
     GET_LHP_PID_PARAMS      = 0x105
+    GET_FEATURES            = 0x106
 
     # Commands to erase the flash parameters or RAM parameters, and to save the
     # RAM parameters into flash.  Issuing a SAVE_PARAMS does not require you to
@@ -37,6 +47,7 @@ class Opcode(IntEnum):
     # available.  No-op otherwise.  Power is on by default.
     SET_P_POWER             = 0x300
     SET_T_POWER             = 0x301
+    GET_POWER_STATE         = 0x302
 
     # Returns information from the sensor's calibration page stored in flash.
     GET_CALIBRATION_PAGE    = 0x400
@@ -203,6 +214,8 @@ class XTIHR(xtalx.usbcmd.Device):
 
         self._halt_yield = True
 
+        self.features = self.get_features()
+
         cp = self.read_valid_calibration_page()
         if cp is not None:
             self.report_id = cp.get_report_id()
@@ -221,6 +234,13 @@ class XTIHR(xtalx.usbcmd.Device):
             if e.rsp.status == Status.FLASH_WRITE_FAILED:
                 raise FlashWriteError(e.rsp, e.rx_data) from e
             raise
+
+    def get_features(self):
+        '''
+        Returns the set of features supported by the sensor.
+        '''
+        rsp, _ = self._exec_command(Opcode.GET_FEATURES)
+        return rsp.params[0]
 
     def set_sample_interval_ms(self, ms):
         '''
@@ -323,6 +343,13 @@ class XTIHR(xtalx.usbcmd.Device):
         oscillator power control; a no-op otherwise.
         '''
         self._exec_command(Opcode.SET_T_POWER, [int(enabled)])
+
+    def get_power_state(self):
+        '''
+        Returns the power state of the sensor.
+        '''
+        rsp, _ = self._exec_command(Opcode.GET_POWER_STATE)
+        return rsp.params[0]
 
     def read_valid_calibration_page(self):
         '''

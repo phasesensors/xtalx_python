@@ -9,9 +9,11 @@ from unittest import mock
 from xtalx.p_sensor import FakeSensor
 from xtalx.p_sensor.fake_sensor import AMBIENT_C, AMBIENT_PSI
 from xtalx.tools.p_sensor.xtalx_monitor_app import model, tiers
+from xtalx.tools.p_sensor.xtalx_monitor_app.history import (
+    History, Sample, latest_reading)
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
-    SHOW_ALL, SHOW_NONE, SHOW_SOME, History, Monitor, Sample, SensorEntry,
-    latest_reading, show_all_state, show_all_target)
+    SHOW_ALL, SHOW_NONE, SHOW_SOME, Monitor, SensorEntry, show_all_state,
+    show_all_target)
 
 
 # Sample quickly so the threaded tests don't take long.
@@ -107,6 +109,7 @@ class FixedSensor(FakeSensor):
     Returns a fixed reading, or out-of-range values if out_of_range is set.
     '''
     out_of_range = False
+    report_id    = None
 
     def read_measurement(self):
         if self.out_of_range:
@@ -144,6 +147,26 @@ class TestSensorEntry(unittest.TestCase):
         self.assertTrue(s.is_gap())
         for v in (s.pressure_psi, s.temp_c, s.pressure_freq, s.temp_freq):
             self.assertTrue(math.isnan(v))
+
+    def test_overflow_is_nan_in_history(self):
+        # An overflowed or underflowed frequency, which an XTIHR gives as
+        # +/-inf, is kept only in the latest reading.
+        m = self.sensor.read_measurement()
+        m.pressure_freq = math.inf
+        m.temp_freq     = -math.inf
+        m.pressure_psi  = m.temp_c = None
+        self.entry.post(m)
+        new = self.entry.drain()
+        for s in (new[0], self.entry.latest()):
+            self.assertEqual((s.pressure_freq, s.temp_freq),
+                             (math.inf, -math.inf))
+            # So the sensor list shows it as out of range.
+            self.assertFalse(s.is_gap())
+        self.assertTrue(self.entry.history[0].is_gap())
+
+        self.entry.post_gap()
+        self.entry.drain()
+        self.assertTrue(self.entry.latest().is_gap())
 
     def test_gap(self):
         before = self.monitor.now_t()
@@ -194,6 +217,23 @@ class TestRecording(unittest.TestCase):
         self.assertEqual(rec.records,
                          [('S-1', m.to_combined_stsdb_point(1234))])
 
+    def test_overflow_not_recorded(self):
+        rec     = ListRecorder()
+        monitor = Monitor(period=PERIOD, recorders=[rec])
+        sensor  = FixedSensor('S-1', *monitor.polys)
+        entry   = SensorEntry(monitor, 'S-1', sensor, kind=model.KIND_XTI)
+        for f in (math.inf, -math.inf):
+            m = sensor.read_measurement()
+            m.pressure_freq = f
+            m.pressure_psi  = None
+            entry.post(m)
+            point = rec.records[-1][1]
+            self.assertIsNone(point['pressure_freq_hz'])
+            self.assertIsNone(point['pressure_psi'])
+            # The other crystal's readings are.
+            self.assertEqual(point['temp_freq_hz'], m.temp_freq)
+            self.assertEqual(point['temp_c'], m.temp_c)
+
     def test_fake_sensor_not_recorded(self):
         rec, _ = self.post(model.KIND_FAKE)
         self.assertEqual(rec.records, [])
@@ -226,6 +266,168 @@ class TestRecording(unittest.TestCase):
         entry   = SensorEntry(monitor, 'S-1', sensor, kind=model.KIND_XTI)
         entry.post(sensor.read_measurement())
         self.assertEqual([len(r.records) for r in recs], [1, 1])
+
+
+class TestOscillatorDiscard(unittest.TestCase):
+    def setUp(self):
+        self.rec     = ListRecorder()
+        self.monitor = Monitor(period=PERIOD, recorders=[self.rec],
+                               discard_secs=2, discard_osc=True)
+        self.sensor  = FixedSensor('S-1', *self.monitor.polys)
+        self.entry   = SensorEntry(self.monitor, 'S-1', self.sensor,
+                                   kind=model.KIND_XTI)
+        self.now     = time.monotonic()
+        p = mock.patch.object(model.time, 'monotonic', lambda: self.now)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def post(self):
+        '''
+        Posts a reading; returns the names of the values it is without in
+        the history and in the recording (None if it isn't recorded).
+        '''
+        self.rec.records.clear()
+        self.entry.post(self.sensor.read_measurement())
+        s, = self.entry.drain()
+        plotted = {f for f in model.POINT_KEYS if math.isnan(getattr(s, f))}
+        if not self.rec.records:
+            return plotted, None
+        point = self.rec.records[0][1]
+        return plotted, {f for f, k in model.POINT_KEYS.items()
+                         if point[k] is None}
+
+    def test_connecting(self):
+        # Everything, until the GUI has the first reading that is kept.
+        e = self.entry
+        self.assertFalse(e.awaiting)
+        for _ in range(2):
+            e.discard_for(2)
+            self.assertTrue(e.awaiting)
+            self.assertEqual(e.dropped_fields(), set(model.POINT_KEYS))
+            self.now += 1.9
+            e.post(self.sensor.read_measurement())
+            self.assertEqual(e.drain(), [])
+            self.now += 0.2
+            # A gap from the last time it was connected isn't a reading.
+            e.post_gap()
+            e.drain()
+            self.assertEqual(e.dropped_fields(), set(model.POINT_KEYS))
+            self.assertEqual(self.post(), (set(), set()))
+            self.assertFalse(e.awaiting)
+            self.assertEqual(e.dropped_fields(), set())
+
+    def test_connecting_without_discarding(self):
+        self.entry.discard_for(0)
+        self.assertTrue(self.entry.awaiting)
+        self.assertEqual(self.entry.dropped_fields(), set())
+        self.post()
+        self.assertFalse(self.entry.awaiting)
+
+    def test_each_oscillator(self):
+        # A pressure in PSI needs both.
+        for osc, fields in (('P', {'pressure_freq', 'pressure_psi'}),
+                            ('T', {'temp_freq', 'temp_c', 'pressure_psi'})):
+            with self.subTest(osc=osc):
+                self.entry.osc_switched(osc, True)
+                self.assertEqual(self.entry.dropped_fields(), fields)
+                self.assertEqual(self.post(), (fields, fields))
+                self.now += 1.9
+                self.assertEqual(self.post(), (fields, fields))
+                self.now += 0.2
+                # Until there is a reading with them.
+                self.assertEqual(self.entry.dropped_fields(), fields)
+                self.assertEqual(self.post(), (set(), set()))
+                self.assertEqual(self.entry.dropped_fields(), set())
+
+    def test_both(self):
+        # Nothing is left to record, and the plots get a gap.
+        self.entry.osc_switched('P', True)
+        self.now += 1
+        self.entry.osc_switched('T', True)
+        self.assertEqual(self.post(), (set(model.POINT_KEYS), None))
+        # Each for its own time.
+        self.now += 1.5
+        fields = set(model.OSC_FIELDS['T'])
+        self.assertEqual(self.post(), (fields, fields))
+
+    def test_reconnecting(self):
+        # Oscillators switched when it was last connected don't matter.
+        self.entry.osc_switched('P', True)
+        self.post()
+        self.entry.discard_for(0)
+        self.assertEqual(self.entry.dropped_fields(), set())
+        self.assertEqual(self.post(), (set(), set()))
+
+    def test_switched_off_again(self):
+        self.entry.osc_switched('P', True)
+        self.entry.osc_switched('P', False)
+        self.assertEqual(self.post(), (set(), set()))
+
+    def test_not_wanted(self):
+        self.monitor.set_discard_osc(False)
+        self.entry.osc_switched('P', True)
+        self.assertEqual(self.post(), (set(), set()))
+        self.monitor.set_discard_osc(True)
+        self.monitor.set_discard_secs(0)
+        self.entry.osc_switched('P', True)
+        self.assertEqual(self.post(), (set(), set()))
+
+
+class TestUncalibrated(unittest.TestCase):
+    BOTH = {'pressure_psi', 'temp_c'}
+
+    def setUp(self):
+        monitor     = Monitor(period=PERIOD)
+        self.sensor = FixedSensor('S-1', *monitor.polys)
+        self.entry  = SensorEntry(monitor, 'S-1', self.sensor,
+                                  kind=model.KIND_XTI)
+
+    def post(self, **values):
+        '''
+        Posts a reading with values changed; returns the converted values
+        it needs a calibration for.
+        '''
+        m = self.sensor.read_measurement()
+        vars(m).update(values)
+        self.entry.post(m)
+        return self.entry.uncalibrated
+
+    def test_calibrated(self):
+        self.sensor.report_id = 3686
+        self.assertEqual(self.post(), set())
+        # A crystal isn't working.
+        self.assertEqual(self.post(pressure_freq=-math.inf,
+                                   pressure_psi=None), set())
+
+    def test_uncalibrated(self):
+        self.sensor.report_id = None
+        self.assertEqual(self.post(pressure_psi=None, temp_c=None), self.BOTH)
+        # Whether or not the crystals are working.
+        self.assertEqual(self.post(pressure_psi=None, temp_c=None,
+                                   temp_freq=-math.inf), self.BOTH)
+
+    def test_no_report_id(self):
+        # A sensor that gives the values has a calibration, ID or not.
+        self.sensor.report_id = None
+        self.assertEqual(self.post(), set())
+
+    def test_connecting(self):
+        # Known from the start, before any reading.
+        self.sensor.report_id = None
+        self.entry.discard_for(10)
+        self.assertEqual(self.entry.uncalibrated, self.BOTH)
+        # Even a reading that is dropped shows if it has one after all.
+        self.assertEqual(self.post(), set())
+        self.assertEqual(self.entry.drain(), [])
+
+        self.sensor.report_id = 3686
+        self.entry.discard_for(10)
+        self.assertEqual(self.entry.uncalibrated, set())
+
+    def test_fake_sensor(self):
+        # It has no report ID to give, and may be out of range.
+        self.entry.sensor = object()
+        self.assertEqual(self.post(pressure_psi=None, temp_c=None), set())
 
 
 class TestTimeOrder(unittest.TestCase):

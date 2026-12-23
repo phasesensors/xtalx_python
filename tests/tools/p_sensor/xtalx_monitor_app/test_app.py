@@ -18,8 +18,8 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
     APP_NAME, BUNDLE_ID, COMBO_MIN_CHARS, GB, MainWindow,
     default_memory_limit, default_memory_text, memory_limit_bytes,
     open_settings, parse_args, wait_for_recorders)
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
-    HISTORY_RATE_HZ, Sample)
+from xtalx.tools.p_sensor.xtalx_monitor_app.history import Sample
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import HISTORY_RATE_HZ
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_info import NO_SENSOR
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     PRESSURE_ROLE, WIDEST_NAME)

@@ -2,7 +2,8 @@
 # All rights reserved.
 '''
 Monitors several XtalX pressure sensors at once: every XTI on the USB bus
-and every XHTISS on a SPIA (USB-to-SPI adapter), claimed as they appear.
+(XTIHRs too) and every XHTISS on a SPIA (USB-to-SPI adapter), claimed as
+they appear.
 
 For testing, --enable-fake-support adds any number of simulated sensors
 measuring one simulated vessel whose pressure is set by a simulated
@@ -28,6 +29,7 @@ from xtalx.tools.memory import physical_memory
 
 from . import diagnostics, model, settings, tiers
 from .controller_panel import ControllerPanel
+from .history import latest_reading
 from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
 from .recorder import ConnectionChecker, Recorder
@@ -147,12 +149,15 @@ class MainWindow(QMainWindow):
 
         discard_secs = (settings.DEFAULT_DISCARD_SECS if qsettings is None
                         else settings.load_discard_secs(qsettings))
+        discard_osc  = (settings.DEFAULT_DISCARD_OSC if qsettings is None
+                        else settings.load_discard_osc(qsettings))
         self.monitor = model.Monitor(seed=seed, history_secs=history_secs,
                                      recorders=self.recorders.values(),
                                      record_fakes=fake_support,
                                      history_limit=history_limit,
                                      memory_limit=memory_limit,
-                                     discard_secs=discard_secs)
+                                     discard_secs=discard_secs,
+                                     discard_osc=discard_osc)
         follow_secs  = self._load_follow_secs()
         self.plots   = PlotPanel(msaa=msaa, t0_ns=self.monitor.t0_ns,
                                  follow_secs=follow_secs)
@@ -272,6 +277,8 @@ class MainWindow(QMainWindow):
                 self._memory_changed)
             self.settings_dialog.discard_changed.connect(
                 self._discard_changed)
+            self.settings_dialog.discard_osc_changed.connect(
+                self._discard_osc_changed)
         self.settings_dialog.show()
         self.settings_dialog.raise_()
         self.settings_dialog.activateWindow()
@@ -283,6 +290,10 @@ class MainWindow(QMainWindow):
     def _discard_changed(self, secs):
         if self.qsettings is not None:
             settings.save_discard_secs(self.qsettings, secs)
+
+    def _discard_osc_changed(self, discard_osc):
+        if self.qsettings is not None:
+            settings.save_discard_osc(self.qsettings, discard_osc)
 
     def _recording_changed(self, dest, enabled):
         if enabled and not self.rec_enabled[dest.key]:
@@ -414,8 +425,8 @@ class MainWindow(QMainWindow):
         box.setText(APP_NAME)
         box.setInformativeText(
             '<p>Version %s</p>'
-            '<p>Monitors XtalX pressure sensors: XTIs on USB, and XHTISSs '
-            'on SPI adapters.</p>'
+            '<p>Monitors XtalX pressure sensors: XTIs and XTIHRs on USB, '
+            'and XHTISSs on SPI adapters.</p>'
             '<p>Copyright © 2026 Phase Advanced Sensor Systems, Inc.</p>'
             % version())
         box.exec()
@@ -470,7 +481,7 @@ class MainWindow(QMainWindow):
         '''
         new = entry.drain()
         self.plots.append(entry, new)
-        s = model.latest_reading(new)
+        s = latest_reading(new)
         if s is not None:
             self.sensors.set_pressure(entry, s.pressure_psi)
 
@@ -514,6 +525,7 @@ class MainWindow(QMainWindow):
         self._update_real_sensors()
         for entry in self.monitor.entries:
             self._drain(entry)
+        self.info.update_osc_power()
         # Before the plots' paint, which glotlib2 asks for through the
         # event loop, so the two aren't repainted together (see
         # SensorListPanel.repaint_pressures()).
@@ -698,8 +710,8 @@ def parse_args(argv=None):
                              'recordings much faster but more roughly.'
                              % MSAA)
     parser.add_argument('--no-usb', action='store_true',
-                        help="Don't look for real sensors (XTIs, and XHTISSs "
-                             "on SPIAs) on USB.")
+                        help="Don't look for real sensors (XTIs, XTIHRs, and "
+                             "XHTISSs on SPIAs) on USB.")
     args, qt_args = parser.parse_known_args(argv)
     if not args.enable_fake_support:
         for name in ('sensors', 'seed', 'history'):

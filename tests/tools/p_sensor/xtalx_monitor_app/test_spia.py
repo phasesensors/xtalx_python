@@ -12,7 +12,7 @@ from xtalx.p_sensor.exception import XtalXException
 from xtalx.p_sensor.xhtiss_092 import RXChecksumError
 from xtalx.tools.p_sensor.xtalx_monitor_app import readers
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
-    KIND_SPIA, KIND_XHTISS, Monitor, usb_kind)
+    KIND_XHTISS, USB_SPIA, Monitor, usb_kind)
 from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
 
 from .test_model import wait_for
@@ -233,7 +233,7 @@ class SpiaTestCase(unittest.TestCase):
 class TestSpiaScanning(SpiaTestCase):
     def test_spia_identified_without_strings(self):
         dev = FakeUsbDev('XSPI-2-1', 5, bDeviceSubClass=0x0D)
-        self.assertEqual(usb_kind(dev), KIND_SPIA)
+        self.assertEqual(usb_kind(dev), USB_SPIA)
         self.assertEqual(dev.product_reads, 0)
 
     def test_spia_runs_a_thread_and_powers_its_sensor(self):

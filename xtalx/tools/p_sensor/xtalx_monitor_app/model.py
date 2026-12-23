@@ -9,14 +9,18 @@ own reading thread.  Threads hand their readings over through the entry's
 pending list; the GUI drains it from the Qt main thread.
 
 Real sensors are XTIs, connected directly to USB, and XHTISSs, connected
-through SPIA USB-to-SPI adapters.  A scanner thread claims every XTI and
-SPIA on the USB bus greedily and hands it to the GUI thread.  An XTI is
-attached to its entry (a new one, or the existing entry for its serial
-number if it was seen before) and gets a reader thread; a reader that hits
-any error marks its sensor as departed, and the next scan that finds it
-again reconnects it.  Each SPIA gets a thread of its own, which powers its
-sensor, looks for an XHTISS on it, and reads the XHTISS while it is there.
-The reader threads are in the readers module.
+through SPIA USB-to-SPI adapters.  An XTI running the hi-res firmware, an
+XTIHR, has a driver and a reader thread of its own, but is otherwise an
+XTI like any other.
+
+A scanner thread claims every XTI and SPIA on the USB bus greedily and
+hands it to the GUI thread.  An XTI is attached to its entry (a new one, or
+the existing entry for its serial number if it was seen before) and gets a
+reader thread; a reader that hits any error marks its sensor as departed,
+and the next scan that finds it again reconnects it.  Each SPIA gets a
+thread of its own, which powers its sensor, looks for an XHTISS on it, and
+reads the XHTISS while it is there.  The reader threads are in the readers
+module.
 '''
 import math
 import random
@@ -37,28 +41,49 @@ from xtalx.tools.simulation import (PressureController, PressureSensor,
                                     PressureVessel)
 
 from . import tiers
-from .readers import (SensorThread, SpiaThread, UsbScanner, XtiThread,
-                      report_error)
+from .history import History, Sample
+from .readers import (SensorThread, SpiaThread, UsbScanner, XtiHiResThread,
+                      XtiThread, report_error)
 
 
 SAMPLE_PERIOD_SECS = 0.1
 FULL_SCALE_PSI     = 10000
 
+# The USB device class that says only "vendor-specific": every XtalX product
+# has it.
+USB_VENDOR_SPECIFIC_CLASS = 0xFF
+
 # Real sensors.  All XtalX products share one USB vendor and product ID,
 # so usb_kind() tells them apart; see there.  The bus is scanned every
 # SCAN_PERIOD_SECS.
 XTALX_USB_IDS      = {'idVendor': 0x0483, 'idProduct': 0xA34E}
-XTALX_DEVICE_CLASS = 0xFF
-LEGACY_SUBCLASS    = 0x00
+SHARED_SUBCLASS    = 0x00
 XTI_SUBCLASS       = 0x0E
+XTIHR_SUBCLASS     = 0x13
 SPIA_SUBCLASS      = 0x0D
 XTI_PRODUCT        = 'XtalX'
 SCAN_PERIOD_SECS   = 1
 
+# The values of a reading that depend on each oscillator, as Sample's fields
+# and as a simple_tsdb point's.  The pressure in PSI is compensated for
+# temperature, so it depends on both.
+OSC_FIELDS = {'T': ('temp_freq', 'temp_c', 'pressure_psi'),
+              'P': ('pressure_freq', 'pressure_psi')}
+POINT_KEYS = {'pressure_psi':  'pressure_psi',
+              'temp_c':        'temp_c',
+              'pressure_freq': 'pressure_freq_hz',
+              'temp_freq':     'temp_freq_hz'}
+
+# What a SensorEntry is.
 KIND_FAKE   = 'fake'
 KIND_XTI    = 'xti'
 KIND_XHTISS = 'xhtiss'
-KIND_SPIA   = 'spia'
+
+# What a USB device is.  XTIs and XTIHRs both get KIND_XTI entries, so that
+# an XTI whose firmware is changed from one to the other keeps its entry.
+USB_XTI   = 'xti'
+USB_XTIHR = 'xtihr'
+USB_SPIA  = 'spia'
 
 # Each new fake sensor gets errors drawn uniformly from these ranges: an
 # offset and a slope (relative to ambient) giving up to about 1.5 PSI of
@@ -80,7 +105,7 @@ P_WANDER        = ((86400, 0.10, 0.3), (7200, 0.03, 2.0), (1500, 0.01, 4.1))
 T_WANDER        = ((86400, 1.00, 1.2), (5400, 0.30, 5.0), (1200, 0.05, 0.7))
 
 # The memory a point in a sensor's history takes, all told: its columns
-# here, and its vertices, level-of-detail pyramid and GL buffer in each of
+# there, and its vertices, level-of-detail pyramid and GL buffer in each of
 # the four plots.  Measured on an M1 Max at 120-250 bytes held steady, and
 # 400-530 bytes per reading while appending; 400 until the laptop's figures
 # settle it.
@@ -114,22 +139,26 @@ def show_all_target(state):
 
 def usb_kind(dev):
     '''
-    Returns KIND_XTI or KIND_SPIA if dev, a USB device with the XtalX vendor
-    and product ID, is an XTI or a SPIA, else None.  All XtalX devices are
-    vendor-specific (class 0xFF).  Current firmware gives each product its
-    own device sub-class (0x0E for XTIs, 0x0D for SPIAs), so no string
-    needs reading.  Older firmware for several products used sub-class
-    0x00, and only the product string ("XtalX" for an XTI) tells them
-    apart; reading it costs USB traffic, so it is read only then.
+    Returns USB_XTI, USB_XTIHR or USB_SPIA if dev, a USB device with the
+    XtalX vendor and product ID, is an XTI, an XTIHR or a SPIA, else None.
+    All XtalX devices are vendor-specific (class 0xFF).  Newer firmware
+    gives each product its own device sub-class (0x0E for XTIs, 0x13 for
+    XTIHRs, 0x0D for SPIAs), so no string needs reading.  Firmware from
+    before that, for several products, shares sub-class 0x00, where only the
+    product string ("XtalX" for an XTI) tells them apart; reading it costs
+    USB traffic, so it is read only then.  That includes 1.0.9, the standard
+    XTI firmware.
     '''
-    if dev.bDeviceClass != XTALX_DEVICE_CLASS:
+    if dev.bDeviceClass != USB_VENDOR_SPECIFIC_CLASS:
         return None
     if dev.bDeviceSubClass == XTI_SUBCLASS:
-        return KIND_XTI
+        return USB_XTI
+    if dev.bDeviceSubClass == XTIHR_SUBCLASS:
+        return USB_XTIHR
     if dev.bDeviceSubClass == SPIA_SUBCLASS:
-        return KIND_SPIA
-    if dev.bDeviceSubClass == LEGACY_SUBCLASS:
-        return KIND_XTI if dev.product == XTI_PRODUCT else None
+        return USB_SPIA
+    if dev.bDeviceSubClass == SHARED_SUBCLASS:
+        return USB_XTI if dev.product == XTI_PRODUCT else None
     return None
 
 
@@ -147,194 +176,14 @@ def _nan(v):
     return math.nan if v is None else v
 
 
-class Sample:
+def finite_point(point):
     '''
-    One row of a sensor's history.  t is in seconds since the monitor
-    started; the values are NaN where the reading was out of range, and all
-    of them are NaN for the gap marking a disconnection.
+    Returns point, a simple_tsdb point, with None for any infinite value: a
+    frequency that overflowed or underflowed (see Sample) isn't a
+    measurement, so it isn't recorded.
     '''
-    __slots__ = ('t', 'pressure_psi', 'temp_c', 'pressure_freq', 'temp_freq')
-
-    def __init__(self, t, pressure_psi, temp_c, pressure_freq, temp_freq):
-        self.t             = t
-        self.pressure_psi  = pressure_psi
-        self.temp_c        = temp_c
-        self.pressure_freq = pressure_freq
-        self.temp_freq     = temp_freq
-
-    @staticmethod
-    def gap(t):
-        return Sample(t, math.nan, math.nan, math.nan, math.nan)
-
-    def is_gap(self):
-        values = (self.pressure_psi, self.temp_c, self.pressure_freq,
-                  self.temp_freq)
-        return all(math.isnan(v) for v in values)
-
-    def _values(self):
-        return tuple(getattr(self, f) for f in self.__slots__)
-
-    def __eq__(self, other):
-        '''
-        Samples are equal if every field is, counting NaN as equal to NaN
-        (as in a gap).
-        '''
-        if not isinstance(other, Sample):
-            return NotImplemented
-        return all(a == b or (math.isnan(a) and math.isnan(b))
-                   for a, b in zip(self._values(), other._values()))
-
-    __hash__ = None
-
-    def __repr__(self):
-        return 'Sample%r' % (self._values(),)
-
-
-def latest_reading(samples):
-    '''
-    Returns the newest of samples, a list of Samples, that isn't a gap, or
-    None if there is none.
-    '''
-    for s in reversed(samples):
-        if not s.is_gap():
-            return s
-    return None
-
-
-class History:
-    '''
-    A sensor's readings, in time order, as numpy float64 columns, one per
-    Sample field: about 40 bytes a reading, where Sample objects took about
-    250.  Appending is amortised O(1), as the columns double their capacity
-    when full.  Readings read back as Samples, by index or by iterating,
-    and whole fields as arrays with column(), which the plots use.
-
-    With a limit, it holds at most about limit points, in tiers (see the
-    tiers module): older readings are thinned, and the oldest dropped.  The
-    tiers lie end to end in the columns, oldest first, so the columns stay
-    in time order.  counts[k] is the number of points in tier k, newest
-    (tier 0) first.  Each time older readings are thinned or dropped,
-    generation goes up by one, so the plots know to reload rather than
-    append.
-    '''
-    FIELDS = Sample.__slots__
-
-    # Room for a few readings more than the limit, which arrive before tier
-    # 0 overflows.
-    SLACK = 1024
-
-    def __init__(self, capacity=1024, limit=None):
-        self.n          = 0
-        self.data       = np.empty((len(self.FIELDS), capacity))
-        self.counts     = [0] * (1 + tiers.NTIERS)
-        self.caps       = None
-        self.limit      = None
-        self.generation = 0
-        self.set_limit(limit)
-
-    @classmethod
-    def from_columns(cls, *columns, limit=None):
-        '''
-        Returns a History holding the arrays columns, one per field in
-        FIELDS order, all the same length, within limit points.
-        '''
-        h           = cls(0)
-        h.data      = np.array(columns, dtype=np.float64)
-        h.n         = h.data.shape[1]
-        h.counts[0] = h.n
-        h.set_limit(limit)
-        return h
-
-    def __len__(self):
-        return self.n
-
-    def set_limit(self, limit):
-        '''
-        Limits the history to about limit points, or none if None, thinning
-        or dropping older readings to fit.  Raising the limit makes room for
-        more, but readings already thinned stay thinned.
-        '''
-        self.limit = limit
-        self.caps  = None if limit is None else tiers.tier_capacities(limit)
-        self._fit()
-        if limit is not None and self.data.shape[1] > limit + self.SLACK:
-            self.data = self.data[:, :max(self.n, limit + self.SLACK)].copy()
-
-    def _reserve(self, n):
-        cap = self.data.shape[1]
-        if n <= cap:
-            return
-        size = max(2 * cap, 1024)
-        if self.limit is not None:
-            size = min(size, self.limit + self.SLACK)
-        data = np.empty((len(self.FIELDS), max(n, size)))
-        data[:, :self.n] = self.data[:, :self.n]
-        self.data = data
-
-    def extend(self, samples):
-        '''
-        Appends samples, a list of Samples.
-        '''
-        k = len(samples)
-        if not k:
-            return
-        self._reserve(self.n + k)
-        self.data[:, self.n:self.n + k] = np.array(
-            [[getattr(smp, f) for smp in samples] for f in self.FIELDS])
-        self.n         += k
-        self.counts[0] += k
-        self._fit()
-
-    def _fit(self):
-        '''
-        Spills each overflowing tier's oldest points into the next, newest
-        tier first, thinning them, or drops them from the last tier.
-        '''
-        if self.caps is None:
-            return
-        spilled = False
-        last    = len(self.caps) - 1
-        for k, cap in enumerate(self.caps):
-            amount = tiers.spill_size(self.counts[k], cap)
-            if not amount:
-                continue
-            start = sum(self.counts[k + 1:])
-            end   = start + amount
-            if k < last:
-                thinned = tiers.thin(self.data[:, start:end])
-            else:
-                thinned = self.data[:, :0]
-            m = thinned.shape[1]
-            self.data[:, start:start + m] = thinned
-            self.data[:, start + m:self.n - amount + m] = \
-                self.data[:, end:self.n]
-            self.n         -= amount - m
-            self.counts[k] -= amount
-            if k < last:
-                self.counts[k + 1] += m
-            spilled = True
-        if spilled:
-            self.generation += 1
-
-    def column(self, field):
-        '''
-        Returns a view of field's values, one per reading.
-        '''
-        return self.data[self.FIELDS.index(field), :self.n]
-
-    def __getitem__(self, i):
-        if not -self.n <= i < self.n:
-            raise IndexError('history index out of range')
-        return Sample(*self.data[:, i % self.n].tolist())
-
-    def __iter__(self):
-        for i in range(self.n):
-            yield self[i]
-
-    def __eq__(self, other):
-        return list(self) == list(other)
-
-    __hash__ = None
+    return {k: None if isinstance(v, float) and math.isinf(v) else v
+            for k, v in point.items()}
 
 
 # Errors from identifying, opening or claiming a USB device that is being
@@ -383,7 +232,15 @@ class SensorEntry:
     Readings posted before discard_until (a time.monotonic() time) are
     dropped: not kept, plotted or recorded.  A sensor just powered on gives
     nonsense until its crystals oscillate, so the monitor sets it each
-    time the sensor connects (see discard_for()).
+    time the sensor connects (see discard_for()).  Likewise, when one of its
+    oscillators is switched back on, the values that depend on it (see
+    OSC_FIELDS) are dropped until osc_until[osc], leaving a gap in just
+    those.
+
+    awaiting is True from when the sensor connects until the GUI has its
+    first reading.  uncalibrated is the set of the converted values, as
+    Sample's fields, that the sensor can't give for want of a calibration;
+    see _uncalibrated().
 
     history is only touched by the thread that calls drain() (the GUI);
     the reading thread only appends to pending, under the lock.
@@ -405,10 +262,18 @@ class SensorEntry:
         self.lock      = threading.Lock()
         self.pending   = []
         self.history   = History()
+        self.newest    = None
         self.color     = None
         self.last_ns   = 0
         self.adapter   = None
         self.discard_until = 0
+        self.osc_until     = {}
+        self.last_dropped   = set()
+        self.newest_dropped = set()
+        self.awaiting      = False
+        self.posted        = False
+        self.filtered      = False
+        self.uncalibrated  = frozenset()
 
     @property
     def is_real(self):
@@ -417,6 +282,22 @@ class SensorEntry:
     @property
     def connected(self):
         return self.thread is not None
+
+    def osc_power(self):
+        '''
+        Returns whether each oscillator that the sensor can switch is on
+        (see XtiHiResThread.osc_power()): none if it isn't connected.
+        '''
+        t = self.thread
+        return t.osc_power() if isinstance(t, XtiHiResThread) else {}
+
+    def set_osc_power(self, osc, on):
+        '''
+        Switches one of the sensor's oscillators on or off, if it is in
+        osc_power(), as soon as the sensor's reading thread gets to it.
+        '''
+        if osc in self.osc_power():
+            self.thread.set_osc_power(osc, on)
 
     def _stamp(self, time_ns):
         '''
@@ -428,29 +309,87 @@ class SensorEntry:
 
     def discard_for(self, secs):
         '''
-        Drops the readings posted for the next secs seconds.
+        Called when the sensor connects: drops the readings posted for the
+        next secs seconds.
         '''
         with self.lock:
             self.discard_until = time.monotonic() + secs
+            self.osc_until.clear()
+            self.last_dropped = self.newest_dropped = set()
+            self.awaiting      = True
+            self.posted        = False
+            self.filtered      = secs > 0
+            self.uncalibrated  = self._uncalibrated()
+
+    def osc_switched(self, osc, on):
+        '''
+        Called from the reading thread when it has switched an oscillator on
+        or off.  If on, drops the values that depend on it for as long as
+        the monitor says to.
+        '''
+        secs = self.monitor.osc_discard_secs() if on else 0
+        with self.lock:
+            self.osc_until[osc] = time.monotonic() + secs
+
+    def dropped_fields(self):
+        '''
+        Returns the set of Sample's fields being dropped just now: all of
+        them from when the sensor connects, if any readings are dropped
+        then, until its first reading after that, and those that depend on
+        an oscillator while it starts, or that were dropped from the newest
+        sample, so that they count as dropped until there is a sample with
+        them.
+        '''
+        now = time.monotonic()
+        with self.lock:
+            if self.awaiting and self.filtered:
+                return set(POINT_KEYS)
+            return self._dropped_fields(now) | self.newest_dropped
+
+    def _dropped_fields(self, now):
+        return {f for osc, until in self.osc_until.items() if now < until
+                for f in OSC_FIELDS[osc]}
+
+    def _uncalibrated(self, m=None):
+        '''
+        Returns the converted values that are missing from Measurement m for
+        want of a calibration: any that are, if the sensor gives no
+        calibration report ID.  Before there is a measurement, it is taken
+        to be without both.  (Only XTI firmware before 1.0.3, from 2020,
+        can't give an ID.)  A fake sensor needs no calibration.
+        '''
+        if getattr(self.sensor, 'report_id', '') is not None:
+            return frozenset()
+        return frozenset(f for f in ('pressure_psi', 'temp_c')
+                         if m is None or math.isnan(_nan(getattr(m, f))))
 
     def post(self, m, time_ns=None):
         '''
         Queues a Measurement from the reading thread, taken at time_ns
         (by default m.time_ns), and hands it to the monitor's recorders,
         stamped no earlier than the last reading.  Drops it instead before
-        discard_until.
+        discard_until, or just some of its values while an oscillator
+        starts.
         '''
         if time_ns is None:
             time_ns = m.time_ns
         with self.lock:
-            if time.monotonic() < self.discard_until:
+            now = time.monotonic()
+            self.uncalibrated = self._uncalibrated(m)
+            if now < self.discard_until:
                 return
+            self.posted = True
+            dropped = self._dropped_fields(now)
+            self.last_dropped = dropped
             time_ns = self._stamp(time_ns)
-            self.pending.append(Sample(
-                self.monitor.ns_to_t(time_ns), _nan(m.pressure_psi),
-                _nan(m.temp_c), _nan(m.pressure_freq), _nan(m.temp_freq)))
+            s       = Sample(self.monitor.ns_to_t(time_ns),
+                             _nan(m.pressure_psi), _nan(m.temp_c),
+                             _nan(m.pressure_freq), _nan(m.temp_freq))
+            for f in dropped:
+                setattr(s, f, math.nan)
+            self.pending.append(s)
             # Under the lock, so the recorders get readings in order too.
-            self.monitor.record(self, m, time_ns)
+            self.monitor.record(self, m, time_ns, dropped)
 
     def post_gap(self):
         with self.lock:
@@ -459,17 +398,26 @@ class SensorEntry:
 
     def drain(self):
         '''
-        Moves the queued samples into history and returns them.
+        Moves the queued samples into history and returns them, as they
+        were posted.
         '''
         with self.lock:
             new, self.pending = self.pending, []
+            self.newest_dropped = self.last_dropped
+            if self.posted:
+                self.awaiting = False
+        if new:
+            self.newest = new[-1]
         self.history.extend(new)
         return new
 
     def latest(self):
         '''
-        Returns the newest sample in history, or None.
+        Returns the newest sample, or None.  Unlike in history, a frequency
+        that overflowed or underflowed is infinite, as it was posted.
         '''
+        if self.newest is not None:
+            return self.newest
         return self.history[-1] if len(self.history) else None
 
 
@@ -484,7 +432,9 @@ class Monitor:
     FAKE-2, ... in the order they are added, and names are never reused.
     Each starts with history_secs of fake history (see fake_history()).
     Each sensor's readings are dropped for discard_secs after it connects
-    or reconnects, while its crystals start oscillating.
+    or reconnects, while its crystals start oscillating.  If discard_osc,
+    the values that depend on an oscillator are dropped for as long after
+    the user switches it back on.
     Every sensor's history keeps at most about history_limit points if
     given, else an equal share of memory_limit bytes (see
     points_per_sensor()), else all of them (see History).
@@ -505,25 +455,27 @@ class Monitor:
       - poll_departures(), to finish off the threads that have failed.
     A real sensor can't be disconnected by the user while it is running.
 
-    find_usb, make_xti, make_spia, make_prober, make_xhtiss, claim and
-    dispose are the functions used to find candidate USB devices, open one
-    as an XTI or a SPIA, make a prober for XHTISSs on a SPIA, open the
-    XHTISS a probe found, claim a device's interfaces and release a USB
-    device; tests replace them.  scan_usb() is called from the scanner
-    thread, post_spia_event(), make_prober() and make_xhtiss() from SPIA
-    threads, and everything else from one thread (the GUI's).
+    find_usb, make_xti, make_xtihr, make_spia, make_prober, make_xhtiss,
+    claim and dispose are the functions used to find candidate USB devices,
+    open one as an XTI, an XTIHR or a SPIA, make a prober for XHTISSs on a
+    SPIA, open the XHTISS a probe found, claim a device's interfaces and
+    release a USB device; tests replace them.  scan_usb() is called from the
+    scanner thread, post_spia_event(), make_prober() and make_xhtiss() from
+    SPIA threads, and everything else from one thread (the GUI's).
     '''
     def __init__(self, period=SAMPLE_PERIOD_SECS, seed=None,
                  full_scale_psi=FULL_SCALE_PSI, history_secs=0,
                  find_usb=None, make_xti=xtalx.p_sensor.XTI,
+                 make_xtihr=xtalx.p_sensor.XTIHR,
                  make_spia=xtalx.spi_adapter.SPIA,
                  make_prober=xtalx.p_sensor.XHTISSProber,
                  make_xhtiss=xtalx.p_sensor.XHTISS, claim=claim_interfaces,
                  dispose=usb.util.dispose_resources, recorders=(),
                  record_fakes=False, history_limit=None,
-                 memory_limit=None, discard_secs=0):
+                 memory_limit=None, discard_secs=0, discard_osc=False):
         self.period            = period
         self.discard_secs      = discard_secs
+        self.discard_osc       = discard_osc
         self.rng               = random.Random(seed)
         self.history_secs      = history_secs
         self.history_limit     = history_limit
@@ -542,6 +494,7 @@ class Monitor:
         self.find_usb    = find_usb or (
             lambda: xtalx.tools.usb.find(find_all=True, **XTALX_USB_IDS))
         self.make_xti    = make_xti
+        self.make_xtihr  = make_xtihr
         self.make_spia   = make_spia
         self.make_prober = make_prober
         self.make_xhtiss = make_xhtiss
@@ -564,14 +517,20 @@ class Monitor:
         # failure is reported only once.  Only the scanner thread uses it.
         self.scan_failed = set()
 
-    def record(self, entry, m, time_ns):
+    def record(self, entry, m, time_ns, dropped=()):
         '''
-        Hands a sensor's Measurement, taken at time_ns, to the recorders.
-        Called from the sensor's reading thread.
+        Hands a sensor's Measurement, taken at time_ns, to the recorders,
+        without the values of the Sample fields in dropped; if that is all
+        of them, there is nothing to record.  Called from the sensor's
+        reading thread.
         '''
+        if len(dropped) == len(POINT_KEYS):
+            return
         if not self.recorders or not (entry.is_real or self.record_fakes):
             return
-        point = m.to_combined_stsdb_point(time_ns)
+        point = finite_point(m.to_combined_stsdb_point(time_ns))
+        for f in dropped:
+            point[POINT_KEYS[f]] = None
         for r in self.recorders:
             r.record(entry.name, point)
 
@@ -685,9 +644,11 @@ class Monitor:
                 continue
 
             try:
-                if kind == KIND_XTI:
+                if kind == USB_XTI:
                     obj = self.make_xti(dev)
                     obj._set_measurement_config()
+                elif kind == USB_XTIHR:
+                    obj = self.make_xtihr(dev)
                 else:
                     obj = self.make_spia(dev)
                 self.claim(dev)
@@ -730,7 +691,7 @@ class Monitor:
 
         attached = []
         for kind, obj in found:
-            if kind == KIND_SPIA:
+            if kind == USB_SPIA:
                 t = SpiaThread(self, obj)
                 self.spias[obj.serial_num] = t
                 t.start()
@@ -738,7 +699,9 @@ class Monitor:
 
             entry, is_new = self._entry_for(obj, KIND_XTI)
             entry.discard_for(self.discard_secs)
-            entry.thread  = XtiThread(entry, self.dispose)
+            thread_class  = (XtiHiResThread if kind == USB_XTIHR else
+                             XtiThread)
+            entry.thread  = thread_class(entry, self.dispose)
             entry.thread.start()
             attached.append((entry, is_new))
         return attached
@@ -914,6 +877,20 @@ class Monitor:
         connects.
         '''
         self.discard_secs = secs
+
+    def set_discard_osc(self, discard_osc):
+        '''
+        Sets whether to drop the values that depend on an oscillator after
+        the user next switches it back on.
+        '''
+        self.discard_osc = discard_osc
+
+    def osc_discard_secs(self):
+        '''
+        Returns how long to drop the values that depend on an oscillator
+        for after it is switched back on, in seconds.
+        '''
+        return self.discard_secs if self.discard_osc else 0
 
     def set_memory_limit(self, memory_limit):
         '''

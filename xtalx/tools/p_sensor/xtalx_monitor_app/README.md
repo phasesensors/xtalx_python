@@ -1,9 +1,10 @@
 # XtalX Monitor
 
 XtalX Monitor plots several XtalX pressure sensors at once: every XTI on
-the USB bus and every XHTISS on a SPIA (USB-to-SPI adapter), picked up as
-they are plugged in.  It can also record every reading to simple_tsdb
-databases, on this computer and off-site.
+the USB bus, including those with the hi-res firmware (XTIHR), and every
+XHTISS on a SPIA (USB-to-SPI adapter), picked up as they are plugged in.
+It can also record every reading to simple_tsdb databases, on this computer
+and off-site.
 
 It runs on macOS.  Start it from a terminal with:
 
@@ -151,7 +152,9 @@ waiting and written for each sensor.
 The sidebar lists the sensors.  Its check boxes show or hide each sensor's
 lines (the box in the header shows or hides them all), and clicking a
 sensor shows its details: serial number, firmware and, for an XHTISS, the
-SPIA it's on.  Above the list:
+SPIA it's on.  A sensor that can switch its temperature (T) and pressure
+(P) oscillators off and on, such as an XTI-16, also has check boxes there to
+do that, for testing.  Above the list:
 
 - **Show** switches the plots between pressure and temperature (PSI and
   °C) and the sensors' crystal frequencies.
@@ -191,7 +194,12 @@ first to give them the focus.  Space, T and V also act on the plot under
 the mouse pointer, so keep the pointer over the plot you mean.
 
 When exactly one sensor is shown, its latest values also appear in large
-text in the corner of each plot.
+text in the corner of each plot.  "No calibration" means the sensor isn't
+calibrated, so it can only give its crystals' frequencies.  "Out of range"
+means it gives no value for another reason, such as a crystal that isn't
+working.  For a crystal's frequency, a sensor with the hi-res firmware says
+which way it is out of range, "Overflow" or "Underflow".  Such readings are
+gaps in the plots, and are recorded without the missing values.
 
 
 ## Settings
@@ -205,7 +213,12 @@ text in the corner of each plot.
   the databases keep every reading.
 - **Recording** turns each database on or off, as above.
 - **Filtering** discards each sensor's readings for its first few seconds
-  after it connects, while it settles.
+  after it connects, while it settles.  The large text says "Filtering"
+  meanwhile.  **Discard when enabling oscillator power** does the same when
+  you switch on one of a sensor's oscillators, but only for the values that
+  depend on it: the pressure oscillator's frequency and the pressure, or the
+  temperature oscillator's frequency, the temperature and the pressure,
+  which is compensated for temperature.
 
 Settings are saved in
 `~/Library/Preferences/com.phasesensors.xtalx-monitor.plist`.
