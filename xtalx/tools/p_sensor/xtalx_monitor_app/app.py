@@ -2,8 +2,8 @@
 # All rights reserved.
 '''
 Monitors several XtalX pressure sensors at once: every XTI on the USB bus
-(XTIHRs too) and every XHTISS on a SPIA (USB-to-SPI adapter), claimed as
-they appear.
+(XTIHRs too), every XHTISS on a SPIA (USB-to-SPI adapter) and every XHTIS-2
+on an MBA (USB-to-Modbus adapter), claimed as they appear.
 
 For testing, --enable-fake-support adds any number of simulated sensors
 measuring one simulated vessel whose pressure is set by a simulated
@@ -426,7 +426,7 @@ class MainWindow(QMainWindow):
         box.setInformativeText(
             '<p>Version %s</p>'
             '<p>Monitors XtalX pressure sensors: XTIs and XTIHRs on USB, '
-            'and XHTISSs on SPI adapters.</p>'
+            'XHTISSs on SPI adapters, and XHTIS-2s on Modbus adapters.</p>'
             '<p>Copyright © 2026 Phase Advanced Sensor Systems, Inc.</p>'
             % version())
         box.exec()
@@ -710,8 +710,9 @@ def parse_args(argv=None):
                              'recordings much faster but more roughly.'
                              % MSAA)
     parser.add_argument('--no-usb', action='store_true',
-                        help="Don't look for real sensors (XTIs, XTIHRs, and "
-                             "XHTISSs on SPIAs) on USB.")
+                        help="Don't look for real sensors (XTIs, XTIHRs, "
+                             "XHTISSs on SPIAs, and XHTIS-2s on MBAs) on "
+                             "USB.")
     args, qt_args = parser.parse_known_args(argv)
     if not args.enable_fake_support:
         for name in ('sensors', 'seed', 'history'):

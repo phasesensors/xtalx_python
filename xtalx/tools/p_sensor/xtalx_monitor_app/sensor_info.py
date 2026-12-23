@@ -2,8 +2,8 @@
 # All rights reserved.
 '''
 The sidebar's details of the selected sensor, in a "Sensor" section below
-the sensor list, for the user to report: its name, the SPIA an XHTISS is
-read through, its firmware's version and git SHA-1, and its calibration
+the sensor list, for the user to report: its name, the adapter it is read
+through, if any, its firmware's version and git SHA-1, and its calibration
 report's ID.  For a sensor that can switch its oscillators on and off, it
 also has check boxes to do that.
 '''
@@ -37,7 +37,7 @@ def _value(v):
 def info_texts(entry):
     '''
     Returns (name, via, firmware, calibration): the lines describing
-    entry's sensor.  via is None unless it is read through a SPIA.
+    entry's sensor.  via is None unless it is read through an adapter.
     firmware is the firmware's version and, if known, its git SHA-1, as in
     "0.9.5 (01463f66...)".  A value the sensor doesn't give (a fake sensor
     gives none) is a dash.
