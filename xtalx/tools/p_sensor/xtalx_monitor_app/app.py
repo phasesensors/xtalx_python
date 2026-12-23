@@ -222,6 +222,9 @@ class MainWindow(QMainWindow):
         if self.ctl is not None:
             cl.addWidget(self.ctl)
         self.setCentralWidget(central)
+        # The plots' keys work as soon as the window opens; by default the
+        # sensor list would get the keyboard focus.
+        self.plots.widget.setFocus()
 
         # What's under the mouse, in fixed fields; sensors connecting and
         # leaving are shown as temporary messages, which cover it until

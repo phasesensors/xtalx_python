@@ -173,6 +173,13 @@ class TestMainWindow(unittest.TestCase):
                          w.sensors.list_width(WIDEST_NAME) + m.left() +
                          m.right())
 
+    def test_plots_have_focus_at_first(self):
+        # Still, once a sensor has been found and selected.
+        w = self.make_window()
+        self.assertIs(w.focusWidget(), w.plots.widget)
+        self.plug(w, 'XTI-7-1')
+        self.assertIs(w.focusWidget(), w.plots.widget)
+
     def test_sensor_info(self):
         # The selected sensor's details, updated as it changes.
         w = self.make_window(nsensors=2, fake_support=True)

@@ -193,11 +193,12 @@ while new readings arrive.  All the plots share one time axis.
   closing the main window quits the monitor.
 
 **The keys only reach the plots when the plots have the keyboard focus**,
-shown by a blue focus ring around them.  After using the sidebar (a check
-box, or the Show or Follow menus) the focus stays there: Space would then
-tick or untick a check box instead of snapping a plot.  Click on the plots
-first to give them the focus.  Space, T and V also act on the plot under
-the mouse pointer, so keep the pointer over the plot you mean.
+shown by a blue focus ring around them.  They have it when the window opens.
+After using the sidebar (a check box, or the Show or Follow menus) the
+focus stays there: Space would then tick or untick a check box instead of
+snapping a plot.  Click on the plots first to give them the focus.  Space,
+T and V also act on the plot under the mouse pointer, so keep the pointer
+over the plot you mean.
 
 When exactly one sensor is shown, its latest values also appear in large
 text in the corner of each plot.  "No calibration" means the sensor isn't
