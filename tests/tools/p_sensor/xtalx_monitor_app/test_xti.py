@@ -170,6 +170,9 @@ class FakeXtihr(FakeXti):
     def get_power_state(self):
         return self.power_state
 
+    def get_iir_alpha_shift(self):
+        return 11, 9
+
     def get_sample_interval_ms(self):
         return self.interval_ms
 
@@ -543,6 +546,7 @@ class TestXtihr(XtiTestCase):
         self.assertTrue(is_new)
         self.assertEqual((e.name, e.kind), ('XTI-16-1', KIND_XTI))
         self.assertIsInstance(e.sensor, FakeXtihr)
+        wait_for(lambda: e.filter_coefs == (11, 9))
         self.assertEqual(dev.product_reads, 0)
         self.assertEqual(self.claims, [dev])
 
@@ -599,6 +603,7 @@ class TestXtihr(XtiTestCase):
         with quiet():
             self.unplug(dev)
             self.wait_departed(e)
+        self.assertIsNone(e.filter_coefs)
         self.plug_xtihr(9)
         self.assertEqual(self.scan_and_attach(), [(e, False)])
         self.assertIsInstance(e.sensor, FakeXtihr)

@@ -525,7 +525,7 @@ class MainWindow(QMainWindow):
         self._update_real_sensors()
         for entry in self.monitor.entries:
             self._drain(entry)
-        self.info.update_osc_power()
+        self.info.refresh()
         # Before the plots' paint, which glotlib2 asks for through the
         # event loop, so the two aren't repainted together (see
         # SensorListPanel.repaint_pressures()).

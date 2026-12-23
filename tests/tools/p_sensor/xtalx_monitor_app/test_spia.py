@@ -140,7 +140,7 @@ class FakeXhtiss:
         wiring.opened += 1
 
     def get_flash_params(self):
-        return 9, 9, self.wiring.sample_ms
+        return 9, 10, self.wiring.sample_ms
 
     def read_measurement(self):
         self.bus.transact(bytes(35))
@@ -234,6 +234,7 @@ class TestXhtissReading(SpiaTestCase):
         self.assertTrue(entry.connected)
         self.assertTrue(entry.is_real)
         self.assertIs(entry.thread, self.monitor.adapters['XSPI-2-1'])
+        self.assertEqual(entry.filter_coefs, (9, 10))
 
     def test_discard_after_attaching(self):
         self.monitor.set_discard_secs(5)

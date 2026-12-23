@@ -3,9 +3,9 @@
 '''
 The sidebar's details of the selected sensor, in a "Sensor" section below
 the sensor list, for the user to report: its name, the adapter it is read
-through, if any, its firmware's version and git SHA-1, and its calibration
-report's ID.  For a sensor that can switch its oscillators on and off, it
-also has check boxes to do that.
+through, if any, its firmware's version and git SHA-1, its calibration
+report's ID, and its filter coefficients.  For a sensor that can switch its
+oscillators on and off, it also has check boxes to do that.
 '''
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QPainter
@@ -36,9 +36,10 @@ def _value(v):
 
 def info_texts(entry):
     '''
-    Returns (name, via, firmware, calibration): the lines describing
-    entry's sensor.  via is None unless it is read through an adapter.
-    firmware is the firmware's version and, if known, its git SHA-1, as in
+    Returns (name, via, firmware, calibration, filters): the lines
+    describing entry's sensor.  via is None unless it is read through an
+    adapter, and filters unless it gives its filter coefficients.  firmware
+    is the firmware's version and, if known, its git SHA-1, as in
     "0.9.5 (01463f66...)".  A value the sensor doesn't give (a fake sensor
     gives none) is a dash.
     '''
@@ -49,7 +50,9 @@ def info_texts(entry):
     if sha1:
         firmware += ' (%s)' % sha1
     return (entry.name, via, firmware,
-            'Calibration ID %s' % _value(getattr(s, 'report_id', None)))
+            'Calibration ID %s' % _value(getattr(s, 'report_id', None)),
+            None if entry.filter_coefs is None else
+            'Filter coefficients: T %u, P %u' % entry.filter_coefs)
 
 
 class ElidedLabel(QLabel):
@@ -142,12 +145,11 @@ class SensorInfoPanel(QGroupBox):
     The selected sensor's details, in a section titled "Sensor", one per
     line, each elided to fit the sidebar, with a gap after the name and
     "via" lines.  Below them is an OscillatorRow, only for a connected
-    sensor that can switch its oscillators; call update_osc_power()
-    regularly to keep it up to date.  The panel is always as high as the
-    most it can show, so that the sensor list above it doesn't move as the
-    selection changes; no sensor has both a "via" line and an
-    OscillatorRow.  Its context menu copies the details in full, for
-    pasting into a report.
+    sensor that can switch its oscillators.  Call refresh() regularly to
+    keep them up to date.  The panel is always as high as the most it can
+    show, so that the sensor list above it doesn't move as the selection
+    changes; no sensor has both a "via" line and an OscillatorRow.  Its
+    context menu copies the details in full, for pasting into a report.
     '''
     def __init__(self, parent=None):
         super().__init__('Sensor', parent)
@@ -157,15 +159,18 @@ class SensorInfoPanel(QGroupBox):
         self.via         = ElidedLabel()
         self.firmware    = ElidedLabel()
         self.calibration = ElidedLabel()
+        self.filters     = ElidedLabel()
         font = self.via.font()
         font.setPointSizeF(font.pointSizeF() - SMALLER_PTS)
         self.via.setFont(font)
-        self.labels = (self.name, self.via, self.firmware, self.calibration)
+        self.labels = (self.name, self.via, self.firmware, self.calibration,
+                       self.filters)
         layout.addWidget(self.name)
         layout.addWidget(self.via)
         layout.addSpacing(GAP)
         layout.addWidget(self.firmware)
         layout.addWidget(self.calibration)
+        layout.addWidget(self.filters)
         self.oscillators = OscillatorRow()
         self.oscillators.switched.connect(self._osc_switched)
         layout.addWidget(self.oscillators)
@@ -179,6 +184,7 @@ class SensorInfoPanel(QGroupBox):
         self.addAction(self.copy_action)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.details = ''
+        self.texts   = None
         self.set_entry(None)
 
     def set_entry(self, entry):
@@ -187,10 +193,26 @@ class SensorInfoPanel(QGroupBox):
         entry is None.
         '''
         self.entry = entry
+        self.refresh()
+
+    def refresh(self):
+        '''
+        Brings what is shown up to date with the sensor: its details, some
+        of which are read only after it connects, and whether its
+        oscillators are on, if it can switch them.
+        '''
+        entry = self.entry
         if entry is None:
-            texts = (NO_SENSOR, None, '', '')
+            texts = (NO_SENSOR, None, '', '', None)
         else:
             texts = info_texts(entry)
+        if texts != self.texts:
+            self.texts = texts
+            self._show_texts(texts)
+        self.oscillators.set_power({} if entry is None else entry.osc_power())
+
+    def _show_texts(self, texts):
+        entry        = self.entry
         self.details = ('' if entry is None else
                         '\n'.join(t for t in texts if t is not None))
         self.copy_action.setEnabled(entry is not None)
@@ -199,30 +221,24 @@ class SensorInfoPanel(QGroupBox):
             label.setText(text or '')
         # The placeholder in the grey of disabled text.
         self.name.setEnabled(entry is not None)
-        self.update_osc_power()
-
-    def update_osc_power(self):
-        '''
-        Shows whether the sensor's oscillators are on, if it can switch
-        them.
-        '''
-        self.oscillators.set_power(
-            {} if self.entry is None else self.entry.osc_power())
 
     def _osc_switched(self, osc, on):
         self.entry.set_osc_power(osc, on)
 
     def _full_height(self, size):
         '''
-        Returns size, made as high as it would be with the higher of the
-        "via" line and the OscillatorRow.
+        Returns size, made as high as it would be with the filter
+        coefficients and the higher of the "via" line and the OscillatorRow.
         '''
         spacing = self.layout().spacing()
-        heights = ((self.via, self.via.line_height()),
-                   (self.oscillators, self.oscillators.sizeHint().height()))
-        shown   = sum(h + spacing for w, h in heights if not w.isHidden())
-        size.setHeight(size.height() - shown + spacing +
-                       max(h for _, h in heights))
+        via     = self.via.line_height() + spacing
+        osc     = self.oscillators.sizeHint().height() + spacing
+        filters = self.filters.line_height() + spacing
+        shown   = sum(h for w, h in ((self.via, via),
+                                     (self.oscillators, osc),
+                                     (self.filters, filters))
+                      if not w.isHidden())
+        size.setHeight(size.height() - shown + filters + max(via, osc))
         return size
 
     def sizeHint(self):

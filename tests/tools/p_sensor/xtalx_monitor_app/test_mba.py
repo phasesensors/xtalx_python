@@ -40,6 +40,7 @@ class FakeSensor:
         self.noise  = 0
         self.silent = False
         self.reads  = 0
+        self.no_coefs = False
 
     def answer(self, data):
         if self.silent:
@@ -61,6 +62,10 @@ class FakeSensor:
             return struct.pack('<dd', 262000, 50000 + self.reads)
         if address == 0x1000:
             return SHA1.ljust(n)
+        if address == 0x1002:
+            if self.no_coefs:
+                raise BadCRCException(b'', None)
+            return bytes([9, 10])
         offset = 2 * (address - 0x2000)
         return CalPage().pack()[offset:offset + n]
 
@@ -144,6 +149,7 @@ class TestMba(AdapterTestCase):
         self.assertIs(t, self.monitor.adapters['MBA-2-1'])
         self.assertEqual(t.adapter.vext, [True])
         self.assertEqual(entry.sensor.git_sha1, SHA1.decode())
+        self.assertEqual(entry.filter_coefs, (9, 10))
         ss = self.samples(entry)
         self.assertEqual([s.pressure_freq for s in ss],
                          [50001 + i for i in range(len(ss))])
@@ -185,6 +191,11 @@ class TestMba(AdapterTestCase):
         self.assertEqual(entry.thread.noise_errors, 5)
         self.assertTrue(entry.connected)
         self.assertEqual(self.monitor.poll_adapter_events(), [])
+
+    def test_read_without_filter_coefs(self):
+        self.sensor.no_coefs = True
+        entry = self.attach()
+        self.assertIsNone(entry.filter_coefs)
 
     def test_no_sensor_retried(self):
         # Quietly, until one is wired up.

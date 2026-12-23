@@ -152,10 +152,12 @@ waiting and written for each sensor.
 
 The sidebar lists the sensors.  Its check boxes show or hide each sensor's
 lines (the box in the header shows or hides them all), and clicking a
-sensor shows its details: serial number, firmware and, for an XHTISS or an
-XHTIS-2, the adapter it's on.  A sensor that can switch its temperature (T)
-and pressure (P) oscillators off and on, such as an XTI-16, also has check
-boxes there to do that, for testing.  Above the list:
+sensor shows its details: serial number, firmware, calibration and, for an
+XHTISS or an XHTIS-2, the adapter it's on.  For those and for an XTI with
+the hi-res firmware it also shows the coefficients of the filters for the
+temperature (T) and pressure (P) crystals.  A sensor that can switch its T
+and P oscillators off and on, such as an XTI-16, also has check boxes there
+to do that, for testing.  Above the list:
 
 - **Show** switches the plots between pressure and temperature (PSI and
   °C) and the sensors' crystal frequencies.

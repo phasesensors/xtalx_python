@@ -17,15 +17,17 @@ from .qt_app import get_app
 SHA1 = '3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39'
 
 
-def entry_for(name, sensor, adapter=None, power=()):
+def entry_for(name, sensor, adapter=None, power=(), filter_coefs=None):
     return types.SimpleNamespace(name=name, sensor=sensor, adapter=adapter,
+                                 filter_coefs=filter_coefs,
                                  osc_power=lambda: dict(power))
 
 
 def xhtiss_entry():
     sensor = types.SimpleNamespace(fw_version_str='0.9.5', git_sha1=SHA1,
                                    report_id=1536)
-    return entry_for('XHTISS-2-1000516', sensor, adapter='XSPI-2-3020026')
+    return entry_for('XHTISS-2-1000516', sensor, adapter='XSPI-2-3020026',
+                     filter_coefs=(9, 10))
 
 
 def xti_entry():
@@ -44,7 +46,8 @@ def xti16_entry(power):
     '''
     sensor = types.SimpleNamespace(fw_version_str='0.9.1', git_sha1=SHA1,
                                    report_id=None)
-    e = entry_for('XTI-16-1000492', sensor, power=power)
+    e = entry_for('XTI-16-1000492', sensor, power=power,
+                  filter_coefs=(11, 9))
     e.set_osc_power = power.__setitem__
     return e
 
@@ -53,18 +56,19 @@ class TestInfoTexts(unittest.TestCase):
     def test_xhtiss(self):
         self.assertEqual(info_texts(xhtiss_entry()),
                          ('XHTISS-2-1000516', 'via XSPI-2-3020026',
-                          '0.9.5 (%s)' % SHA1, 'Calibration ID 1536'))
+                          '0.9.5 (%s)' % SHA1, 'Calibration ID 1536',
+                          'Filter coefficients: T 9, P 10'))
 
     def test_xti(self):
-        # No adapter, and no report ID from older firmware.
+        # No adapter or filters, and no report ID from older firmware.
         self.assertEqual(info_texts(xti_entry()),
                          ('XTI-7-1000035', None, '1.1.3 (9a8b7c6)',
-                          'Calibration ID \N{EN DASH}'))
+                          'Calibration ID \N{EN DASH}', None))
 
     def test_fake(self):
         self.assertEqual(info_texts(fake_entry()),
                          ('FAKE-1', None, '\N{EN DASH}',
-                          'Calibration ID \N{EN DASH}'))
+                          'Calibration ID \N{EN DASH}', None))
 
     def test_no_sha1(self):
         e = xti_entry()
@@ -98,10 +102,10 @@ class TestSensorInfoPanel(unittest.TestCase):
         self.assertEqual(self.shown(), list(info_texts(xhtiss_entry())))
         self.assertTrue(self.panel.name.isEnabled())
 
-        # The "via" line is left out for an XTI.
+        # The "via" and filter lines are left out for an XTI.
         self.panel.set_entry(xti_entry())
         texts = info_texts(xti_entry())
-        self.assertEqual(self.shown(), [texts[0]] + list(texts[2:]))
+        self.assertEqual(self.shown(), [texts[0]] + list(texts[2:4]))
 
         self.panel.set_entry(None)
         self.assertEqual(self.shown(), [NO_SENSOR, '', ''])
@@ -130,7 +134,7 @@ class TestSensorInfoPanel(unittest.TestCase):
             self.panel.copy_action.trigger()
         clipboard.setText.assert_called_once_with(
             'XHTISS-2-1000516\nvia XSPI-2-3020026\n0.9.5 (%s)\n'
-            'Calibration ID 1536' % SHA1)
+            'Calibration ID 1536\nFilter coefficients: T 9, P 10' % SHA1)
 
         self.panel.set_entry(xti_entry())
         self.assertEqual(self.panel.details,
@@ -138,6 +142,17 @@ class TestSensorInfoPanel(unittest.TestCase):
                          'Calibration ID \N{EN DASH}')
         self.panel.set_entry(None)
         self.assertFalse(self.panel.copy_action.isEnabled())
+
+    def test_filters_read_later(self):
+        # As they are, just after the sensor connects.
+        e = xhtiss_entry()
+        e.filter_coefs = None
+        self.panel.set_entry(e)
+        self.assertEqual(len(self.shown()), 4)
+        e.filter_coefs = (0, 9)
+        self.panel.refresh()
+        self.assertEqual(self.shown()[4], 'Filter coefficients: T 0, P 9')
+        self.assertIn('Filter coefficients: T 0, P 9', self.panel.details)
 
     def test_same_height(self):
         # The same whatever is shown, with room for all of it.
@@ -171,7 +186,7 @@ class TestSensorInfoPanel(unittest.TestCase):
 
         # Not once it has disconnected.
         self.panel.entry.osc_power = lambda: {}
-        self.panel.update_osc_power()
+        self.panel.refresh()
         self.assertFalse(self.panel.oscillators.isVisible())
 
     def test_switching_oscillators(self):
@@ -186,7 +201,7 @@ class TestSensorInfoPanel(unittest.TestCase):
         # A change from elsewhere shows, and isn't taken for a click.
         self.panel.entry.set_osc_power = mock.Mock()
         power.update(T=False, P=True)
-        self.panel.update_osc_power()
+        self.panel.refresh()
         self.assertEqual(self.checked(), {'T': False, 'P': True})
         self.panel.entry.set_osc_power.assert_not_called()
 
