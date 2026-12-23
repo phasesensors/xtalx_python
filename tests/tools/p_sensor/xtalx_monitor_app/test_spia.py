@@ -11,9 +11,11 @@ from xtalx.p_sensor import xhtiss_091, xhtiss_092
 from xtalx.p_sensor.exception import XtalXException
 from xtalx.p_sensor.xhtiss_092 import RXChecksumError
 from xtalx.tools.p_sensor.xtalx_monitor_app import readers
-from xtalx.tools.p_sensor.xtalx_monitor_app.model import (
-    KIND_XHTISS, USB_SPIA, Monitor, usb_kind)
+from xtalx.tools.p_sensor.xtalx_monitor_app.model import (KIND_XHTISS,
+                                                          Monitor)
 from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
+from xtalx.tools.p_sensor.xtalx_monitor_app.usb_devices import (USB_SPIA,
+                                                                usb_kind)
 
 from .test_model import wait_for
 from .test_xti import FakeUsbDev, quiet

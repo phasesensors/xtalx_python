@@ -44,24 +44,14 @@ from . import tiers
 from .history import History, Sample
 from .readers import (SensorThread, SpiaThread, UsbScanner, XtiHiResThread,
                       XtiThread, report_error)
+from .usb_devices import (USB_SPIA, USB_XTI, USB_XTIHR, XTALX_USB_IDS,
+                          claim_interfaces, usb_kind)
 
 
 SAMPLE_PERIOD_SECS = 0.1
 FULL_SCALE_PSI     = 10000
 
-# The USB device class that says only "vendor-specific": every XtalX product
-# has it.
-USB_VENDOR_SPECIFIC_CLASS = 0xFF
-
-# Real sensors.  All XtalX products share one USB vendor and product ID,
-# so usb_kind() tells them apart; see there.  The bus is scanned every
-# SCAN_PERIOD_SECS.
-XTALX_USB_IDS      = {'idVendor': 0x0483, 'idProduct': 0xA34E}
-SHARED_SUBCLASS    = 0x00
-XTI_SUBCLASS       = 0x0E
-XTIHR_SUBCLASS     = 0x13
-SPIA_SUBCLASS      = 0x0D
-XTI_PRODUCT        = 'XtalX'
+# The USB bus is scanned for real sensors every SCAN_PERIOD_SECS.
 SCAN_PERIOD_SECS   = 1
 
 # The values of a reading that depend on each oscillator, as Sample's fields
@@ -78,12 +68,6 @@ POINT_KEYS = {'pressure_psi':  'pressure_psi',
 KIND_FAKE   = 'fake'
 KIND_XTI    = 'xti'
 KIND_XHTISS = 'xhtiss'
-
-# What a USB device is.  XTIs and XTIHRs both get KIND_XTI entries, so that
-# an XTI whose firmware is changed from one to the other keeps its entry.
-USB_XTI   = 'xti'
-USB_XTIHR = 'xtihr'
-USB_SPIA  = 'spia'
 
 # Each new fake sensor gets errors drawn uniformly from these ranges: an
 # offset and a slope (relative to ambient) giving up to about 1.5 PSI of
@@ -135,41 +119,6 @@ def show_all_target(state):
     and otherwise hides them all.  Returns the visibility to apply.
     '''
     return state == SHOW_NONE
-
-
-def usb_kind(dev):
-    '''
-    Returns USB_XTI, USB_XTIHR or USB_SPIA if dev, a USB device with the
-    XtalX vendor and product ID, is an XTI, an XTIHR or a SPIA, else None.
-    All XtalX devices are vendor-specific (class 0xFF).  Newer firmware
-    gives each product its own device sub-class (0x0E for XTIs, 0x13 for
-    XTIHRs, 0x0D for SPIAs), so no string needs reading.  Firmware from
-    before that, for several products, shares sub-class 0x00, where only the
-    product string ("XtalX" for an XTI) tells them apart; reading it costs
-    USB traffic, so it is read only then.  That includes 1.0.9, the standard
-    XTI firmware.
-    '''
-    if dev.bDeviceClass != USB_VENDOR_SPECIFIC_CLASS:
-        return None
-    if dev.bDeviceSubClass == XTI_SUBCLASS:
-        return USB_XTI
-    if dev.bDeviceSubClass == XTIHR_SUBCLASS:
-        return USB_XTIHR
-    if dev.bDeviceSubClass == SPIA_SUBCLASS:
-        return USB_SPIA
-    if dev.bDeviceSubClass == SHARED_SUBCLASS:
-        return USB_XTI if dev.product == XTI_PRODUCT else None
-    return None
-
-
-def claim_interfaces(dev):
-    '''
-    Claims every interface of dev's active configuration, so that this
-    program has the device to itself.  Raises a USBError (access denied)
-    if another program has already claimed one.
-    '''
-    for intf in dev.get_active_configuration():
-        usb.util.claim_interface(dev, intf.bInterfaceNumber)
 
 
 def _nan(v):
