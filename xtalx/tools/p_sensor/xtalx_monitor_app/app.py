@@ -34,6 +34,7 @@ from .history import latest_reading
 from .make_icon import ICON_PNG
 from .plots import MODE_FREQS, MODE_VALUES, MSAA, PlotPanel
 from .recorder import ConnectionChecker, Recorder
+from .sensor_extensions import default_extensions
 from .sensor_info import SensorInfoPanel
 from .sensor_list import SensorListPanel
 from .status_bar import MouseStatus
@@ -93,13 +94,14 @@ class MainWindow(QMainWindow):
     sensors (at least one, for the controller), seeded with seed, and shows
     the '+' button and the controller's panel; without it, the fake
     sensors, vessel and controller don't appear at all, and ctl is None.
-    extensions is as for main().
+    extensions, besides the monitor's own, are as for main().
     '''
     def __init__(self, nsensors=1, seed=None, scan_usb=True,
                  fake_support=False, history_secs=0, msaa=MSAA,
                  qsettings=None, history_limit=None, memory_limit=None,
                  extensions=()):
         super().__init__()
+        extensions = default_extensions() + list(extensions)
         self.setWindowTitle(APP_NAME)
         self.resize(1300, 850)
 

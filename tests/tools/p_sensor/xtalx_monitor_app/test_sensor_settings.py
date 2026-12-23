@@ -48,6 +48,14 @@ class TestSensorSettings(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.settings.add('level', 5, None)
 
+    def test_read_only(self):
+        self.settings.add('coefs', (1, 2))
+        self.assertEqual(self.settings.values()['coefs'], (1, 2))
+        with self.assertRaises(ValueError):
+            self.settings.change_value('coefs', (3, 4))
+        self.send()
+        self.assertEqual(self.settings.values()['coefs'], (1, 2))
+
     def test_failure(self):
         # Reported once, and back to the value it still has.
         self.settings.change_value('level', 2)

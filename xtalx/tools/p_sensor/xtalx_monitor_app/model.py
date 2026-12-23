@@ -185,12 +185,9 @@ class SensorEntry:
     after it disconnects and resumes in the same series if it reconnects.
     kind is one of the KIND_ constants.  error is the exception that made
     the sensor depart, if it did.  adapter is the serial number of the
-    adapter the sensor was last read through, or None.  filter_coefs is the
-    coefficients (T, P) of the sensor's filters for its two frequencies,
-    set by the reading thread when the sensor connects, or None if it
-    doesn't give them (or hasn't yet).  settings is the SensorSettings of
-    the sensor since it last connected, to use through setting_values() and
-    change_value().
+    adapter the sensor was last read through, or None.  settings is the
+    SensorSettings of the sensor since it last connected, to use through
+    setting_values() and change_value().
 
     Readings posted before discard_until (a time.monotonic() time) are
     dropped: not kept, plotted or recorded.  A sensor just powered on gives
@@ -229,8 +226,7 @@ class SensorEntry:
         self.color     = None
         self.last_ns   = 0
         self.adapter   = None
-        self.filter_coefs  = None
-        self.settings      = SensorSettings()
+        self.settings  = SensorSettings()
         self.discard_until = 0
         self.osc_until     = {}
         self.last_dropped   = set()
@@ -713,9 +709,8 @@ class Monitor:
             self._apply_limits()
         else:
             entry.sensor = sensor
-        entry.error        = None
-        entry.filter_coefs = None
-        entry.settings     = SensorSettings()
+        entry.error    = None
+        entry.settings = SensorSettings()
         return entry, is_new
 
     def find_entry(self, name, kind):

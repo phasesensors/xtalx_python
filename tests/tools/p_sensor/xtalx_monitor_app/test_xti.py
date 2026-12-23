@@ -20,6 +20,8 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.extension import Extension
 from xtalx.tools.p_sensor.xtalx_monitor_app.history import Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import KIND_XTI, Monitor
 from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_extensions import (
+    FILTER_COEFS, XtihrExtension)
 
 from .test_model import wait_for
 
@@ -198,6 +200,10 @@ class FakeXtihr(FakeXti):
         return self.interval_ms
 
 
+class FakeXtihrExtension(XtihrExtension):
+    sensor_class = FakeXtihr
+
+
 class XtiTestCase(unittest.TestCase):
     def setUp(self):
         self.bus      = []
@@ -213,7 +219,8 @@ class XtiTestCase(unittest.TestCase):
                                 make_xti=self.make_xti,
                                 make_xtihr=self.make_xtihr,
                                 claim=self.claim,
-                                dispose=self.disposed.append)
+                                dispose=self.disposed.append,
+                                extensions=[FakeXtihrExtension()])
         self.addCleanup(self.monitor.shutdown)
 
     def claim(self, dev):
@@ -567,7 +574,8 @@ class TestXtihr(XtiTestCase):
         self.assertTrue(is_new)
         self.assertEqual((e.name, e.kind), ('XTI-16-1', KIND_XTI))
         self.assertIsInstance(e.sensor, FakeXtihr)
-        wait_for(lambda: e.filter_coefs == (11, 9))
+        wait_for(
+            lambda: e.setting_values().get(FILTER_COEFS) == (11, 9))
         self.assertEqual(dev.product_reads, 0)
         self.assertEqual(self.claims, [dev])
 
@@ -624,7 +632,7 @@ class TestXtihr(XtiTestCase):
         with quiet():
             self.unplug(dev)
             self.wait_departed(e)
-        self.assertIsNone(e.filter_coefs)
+        self.assertNotIn(FILTER_COEFS, e.setting_values())
         self.plug_xtihr(9)
         self.assertEqual(self.scan_and_attach(), [(e, False)])
         self.assertIsInstance(e.sensor, FakeXtihr)
@@ -753,7 +761,7 @@ class TestExtraSettings(XtiTestCase):
 
     def test_changed_by_reading_thread(self):
         # For either firmware's sensors, and beside the monitor's own.
-        for subclass, n in ((0x00, 1), (0x13, 3)):
+        for subclass, n in ((0x00, 1), (0x13, 4)):
             with self.subTest(subclass=subclass), quiet():
                 e = self.attach(subclass)
                 self.assertEqual(len(e.setting_values()), n)

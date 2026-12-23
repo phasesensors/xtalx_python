@@ -3,10 +3,10 @@
 '''
 The sidebar's details of the selected sensor, in a "Sensor" section below
 the sensor list, for the user to report: its name, the adapter it is read
-through, if any, its firmware's version and git SHA-1, its calibration
-report's ID, and its filter coefficients.  For a sensor that can switch its
-oscillators on and off, it also has check boxes to do that, and the
-monitor's Extensions may add rows of their own.
+through, if any, its firmware's version and git SHA-1, and its calibration
+report's ID.  For a sensor that can switch its oscillators on and off, it
+also has check boxes to do that, and Extensions add rows for each type of
+sensor.
 '''
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QPainter
@@ -38,10 +38,9 @@ def _value(v):
 
 def info_texts(entry):
     '''
-    Returns (name, via, firmware, calibration, filters): the lines
-    describing entry's sensor.  via is None unless it is read through an
-    adapter, and filters unless it gives its filter coefficients.  firmware
-    is the firmware's version and, if known, its git SHA-1, as in
+    Returns (name, via, firmware, calibration): the lines describing entry's
+    sensor, of any type.  via is None unless it is read through an adapter.
+    firmware is the firmware's version and, if known, its git SHA-1, as in
     "0.9.5 (01463f66...)".  A value the sensor doesn't give (a fake sensor
     gives none) is a dash.
     '''
@@ -52,9 +51,7 @@ def info_texts(entry):
     if sha1:
         firmware += ' (%s)' % sha1
     return (entry.name, via, firmware,
-            'Calibration ID: %s' % _value(getattr(s, 'report_id', None)),
-            None if entry.filter_coefs is None else
-            'Filter coefficients: T %u, P %u' % entry.filter_coefs)
+            'Calibration ID: %s' % _value(getattr(s, 'report_id', None)))
 
 
 class ElidedLabel(QLabel):
@@ -162,23 +159,20 @@ class SensorInfoPanel(QGroupBox):
         self.via         = ElidedLabel()
         self.firmware    = ElidedLabel()
         self.calibration = ElidedLabel()
-        self.filters     = ElidedLabel()
         font = self.via.font()
         font.setPointSizeF(font.pointSizeF() - SMALLER_PTS)
         self.via.setFont(font)
-        self.labels = (self.name, self.via, self.firmware, self.calibration,
-                       self.filters)
+        self.labels = (self.name, self.via, self.firmware, self.calibration)
         layout.addWidget(self.name)
         layout.addWidget(self.via)
         layout.addSpacing(GAP)
         layout.addWidget(self.firmware)
         layout.addWidget(self.calibration)
-        layout.addWidget(self.filters)
         self.oscillators = OscillatorRow()
         self.oscillators.switched.connect(self._osc_switched)
         layout.addWidget(self.oscillators)
         self.base = [self.name, self.via, self.firmware, self.calibration,
-                     self.filters, self.oscillators]
+                     self.oscillators]
         # Each extension's rows, in a widget of their own.
         self.areas = {}
         for ext in extensions:
@@ -226,7 +220,7 @@ class SensorInfoPanel(QGroupBox):
         '''
         entry = self.entry
         if entry is None:
-            texts = (NO_SENSOR, None, '', '', None)
+            texts = (NO_SENSOR, None, '', '')
         else:
             texts = info_texts(entry)
         if texts != self.texts:

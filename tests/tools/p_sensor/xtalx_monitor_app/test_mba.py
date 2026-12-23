@@ -13,6 +13,8 @@ from xtalx.tools.p_sensor.xtalx_monitor_app import readers
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (KIND_XHTISM,
                                                           Monitor)
 from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_extensions import (
+    FILTER_COEFS, XhtismExtension)
 from xtalx.tools.p_sensor.xtalx_monitor_app.usb_devices import (USB_MBA,
                                                                 usb_kind)
 
@@ -120,7 +122,7 @@ class TestMba(AdapterTestCase):
             find_usb=lambda: list(self.bus),
             make_mba=lambda dev: FakeMba(dev, self.sensor),
             claim=lambda dev: None, dispose=self.disposed.append,
-            recorders=[self.recorder])
+            recorders=[self.recorder], extensions=[XhtismExtension()])
         self.addCleanup(self.monitor.shutdown)
 
     def plug_mba(self, address=5):
@@ -149,7 +151,7 @@ class TestMba(AdapterTestCase):
         self.assertIs(t, self.monitor.adapters['MBA-2-1'])
         self.assertEqual(t.adapter.vext, [True])
         self.assertEqual(entry.sensor.git_sha1, SHA1.decode())
-        self.assertEqual(entry.filter_coefs, (9, 10))
+        self.assertEqual(entry.setting_values(), {FILTER_COEFS: (9, 10)})
         ss = self.samples(entry)
         self.assertEqual([s.pressure_freq for s in ss],
                          [50001 + i for i in range(len(ss))])
@@ -180,7 +182,7 @@ class TestMba(AdapterTestCase):
         ext   = LevelExtension()
         self.monitor.extensions.append(ext)
         entry = self.attach()
-        self.assertEqual(entry.setting_values(), {'level': 1})
+        self.assertEqual(entry.setting_values()['level'], 1)
         entry.change_value('level', 2)
         wait_for(lambda: ext.sent)
         self.assertEqual(ext.sent, [('XHTIS-2-1', 2, entry.thread)])
@@ -212,8 +214,11 @@ class TestMba(AdapterTestCase):
 
     def test_read_without_filter_coefs(self):
         self.sensor.no_coefs = True
-        entry = self.attach()
-        self.assertIsNone(entry.filter_coefs)
+        with quiet() as err:
+            entry = self.attach()
+        self.assertEqual(entry.setting_values(), {})
+        self.assertIn('XHTIS-2-1: reading its settings failed: ',
+                      err.getvalue())
 
     def test_no_sensor_retried(self):
         # Quietly, until one is wired up.

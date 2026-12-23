@@ -297,7 +297,6 @@ class XtiHiResThread(XtiThread):
     def read_loop(self):
         self.interval_secs = (self.entry.sensor.get_sample_interval_ms() /
                               1000)
-        self.entry.filter_coefs = self.entry.sensor.get_iir_alpha_shift()
         self.add_osc_settings()
         super().read_loop()
 
@@ -485,8 +484,7 @@ class SpiaThread(AdapterThread):
         stamped with the time it was taken.
         '''
         try:
-            t_c, p_c, sample_ms = sensor.get_flash_params()
-            self.entry.filter_coefs = (t_c, p_c)
+            _, _, sample_ms = sensor.get_flash_params()
         except NOISE_ERRORS:
             sample_ms = 0
         add_settings(self.entry, NOISE_ERRORS)
@@ -547,10 +545,6 @@ class MbaThread(AdapterThread):
         Posts a reading of the XHTIS-2 to its entry every XHTISM_POLL_SECS
         until something goes wrong.
         '''
-        try:
-            self.entry.filter_coefs = sensor.get_coefficients()
-        except ModbusException:
-            self.noise_errors += 1
         add_settings(self.entry, ModbusException)
         due = last = time.monotonic()
         while True:

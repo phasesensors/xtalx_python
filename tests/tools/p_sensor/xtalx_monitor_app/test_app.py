@@ -23,6 +23,8 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.extension import Extension
 from xtalx.tools.p_sensor.xtalx_monitor_app.history import Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (HISTORY_RATE_HZ,
                                                           KIND_XTI)
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_extensions import \
+    default_extensions
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_info import NO_SENSOR
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     PRESSURE_ROLE, WIDEST_NAME)
@@ -295,6 +297,10 @@ class TestMainWindow(unittest.TestCase):
         self.assertEqual(w.monitor.make_xtihr, 'driver')
         self.assertIn(ext, w.monitor.extensions)
         ext.add_rows.assert_called_once()
+
+        # Beside the monitor's own, which come first.
+        self.assertEqual([type(e) for e in w.monitor.extensions[:-1]],
+                         [type(e) for e in default_extensions()])
 
         # Another sensor isn't selected while one of its controls is in use.
         a, = self.plug(w, 'XTI-7-1')

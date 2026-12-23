@@ -10,7 +10,8 @@ import threading
 class Setting:
     '''
     One of a sensor's settings, whose value is now value.
-    set_value(new_value) sends the sensor a new one.  describe(new_value)
+    set_value(new_value) sends the sensor a new one, or is None if it can't
+    be changed.  describe(new_value)
     returns what that is doing, for an error message.
     '''
     def __init__(self, value, set_value, describe):
@@ -27,27 +28,29 @@ class SensorSettings:
     reads, has the setting's set_value() send it.
     '''
     def __init__(self):
-        # Only the reading thread uses settings.  wanted, the value wanted
-        # for each, is shared, under lock.
+        # wanted is the value wanted for each setting.  Both are shared,
+        # under lock, but only the reading thread changes settings.
         self.settings = {}
         self.lock     = threading.Lock()
         self.wanted   = {}
 
-    def add(self, name, value, set_value, describe=None):
+    def add(self, name, value, set_value=None, describe=None):
         '''
         Adds a setting, called from the reading thread when the sensor
         connects.  value is what the sensor has it set to now.
         set_value(new_value) is called from the reading thread to change it,
         and describe(new_value) if that fails, to say what did, by default
-        "setting <name> to <new_value>".
+        "setting <name> to <new_value>".  Without set_value, the setting is
+        only for showing.
         '''
         if name in self.settings:
             raise ValueError('There is already a setting %r.' % name)
-        self.settings[name] = Setting(
+        setting = Setting(
             value, set_value,
             describe or (lambda v: 'setting %s to %s' % (name, v)))
         with self.lock:
-            self.wanted[name] = value
+            self.settings[name] = setting
+            self.wanted[name]   = value
 
     def values(self):
         '''
@@ -64,6 +67,8 @@ class SensorSettings:
         '''
         with self.lock:
             if name in self.wanted:
+                if self.settings[name].set_value is None:
+                    raise ValueError("Setting %r can't be changed." % name)
                 self.wanted[name] = value
 
     def send_changes(self, errors, failed):

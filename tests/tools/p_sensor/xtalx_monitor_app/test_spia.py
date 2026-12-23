@@ -13,6 +13,8 @@ from xtalx.tools.p_sensor.xtalx_monitor_app import readers
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (KIND_XHTISS,
                                                           Monitor)
 from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_extensions import (
+    FILTER_COEFS, XhtissExtension)
 from xtalx.tools.p_sensor.xtalx_monitor_app.usb_devices import (USB_SPIA,
                                                                 usb_kind)
 
@@ -153,6 +155,10 @@ class FakeXhtiss:
         return FakeMeasurement(*w.reading())
 
 
+class FakeXhtissExtension(XhtissExtension):
+    sensor_class = FakeXhtiss
+
+
 class SpiaTestCase(AdapterTestCase):
     def setUp(self):
         patches = [mock.patch.object(readers, 'VEXT_SETTLE_SECS', 0.01),
@@ -172,7 +178,8 @@ class SpiaTestCase(AdapterTestCase):
                                 make_spia=self.make_spia,
                                 make_xhtiss=FakeXhtiss,
                                 claim=lambda dev: None,
-                                dispose=self.disposed.append)
+                                dispose=self.disposed.append,
+                                extensions=[FakeXhtissExtension()])
         self.addCleanup(self.monitor.shutdown)
 
     def make_spia(self, dev):
@@ -234,13 +241,13 @@ class TestXhtissReading(SpiaTestCase):
         self.assertTrue(entry.connected)
         self.assertTrue(entry.is_real)
         self.assertIs(entry.thread, self.monitor.adapters['XSPI-2-1'])
-        self.assertEqual(entry.filter_coefs, (9, 10))
+        self.assertEqual(entry.setting_values(), {FILTER_COEFS: (9, 10)})
 
     def test_extra_settings(self):
         ext   = LevelExtension()
         self.monitor.extensions.append(ext)
         entry = self.attach()
-        self.assertEqual(entry.setting_values(), {'level': 1})
+        self.assertEqual(entry.setting_values()['level'], 1)
         entry.change_value('level', 2)
         wait_for(lambda: ext.sent)
         self.assertEqual(ext.sent, [('XHTISS-2-1', 2, entry.thread)])
