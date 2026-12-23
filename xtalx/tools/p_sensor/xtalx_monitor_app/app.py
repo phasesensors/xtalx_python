@@ -375,7 +375,7 @@ class MainWindow(QMainWindow):
     def _update_info(self):
         '''
         Shows the selected sensor's details, which change when it
-        reconnects (as another SPIA, or with new firmware).
+        reconnects (on another adapter, or with new firmware).
         '''
         self.info.set_entry(self.sensors.selected_entry())
 
@@ -487,8 +487,8 @@ class MainWindow(QMainWindow):
 
     def _update_real_sensors(self):
         '''
-        Starts using the XTIs and SPIAs the scanner has found, shows the
-        XHTISSs the SPIAs have found, and greys out the sensors that have
+        Starts using the XTIs and adapters the scanner has found, shows the
+        sensors the adapters have found, and greys out the sensors that have
         been lost or have departed.
         '''
         m       = self.monitor

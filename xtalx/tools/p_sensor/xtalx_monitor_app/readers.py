@@ -3,10 +3,10 @@
 '''
 The threads that read the monitor's sensors: a SensorThread for each fake
 sensor, an XtiThread for each XTI (an XtiHiResThread if it runs the hi-res
-firmware), and a SpiaThread for each SPIA, which finds and reads the
-XHTISS wired to it; plus the UsbScanner thread, which looks for new XTIs
-and SPIAs.  Each reports to its entry, or to the Monitor, which runs them
-all.
+firmware), and a SpiaThread or an MbaThread for each SPIA or MBA, which
+finds and reads the XHTISS or XHTIS-2 wired to it; plus the UsbScanner
+thread, which looks for new XTIs, SPIAs and MBAs.  Each reports to its
+entry, or to the Monitor, which runs them all.
 '''
 import math
 import sys
@@ -22,6 +22,7 @@ from xtalx.p_sensor.xhtiss_092 import (OpcodeMismatchError, ProtocolError,
                                        RXChecksumError)
 from xtalx.p_sensor.xtihr import (XF_P_POWER_CONTROL, XF_T_POWER_CONTROL,
                                   XPS_P_ENABLED, XPS_T_ENABLED)
+from xtalx.tools.modbus import ModbusException, ResponseTimeoutException
 from xtalx.usbcmd import CommandException
 
 
@@ -52,23 +53,31 @@ OSCILLATORS        = ('T', 'P')
 OSC_FEATURES       = {'T': XF_T_POWER_CONTROL, 'P': XF_P_POWER_CONTROL}
 OSC_STATES         = {'T': XPS_T_ENABLED, 'P': XPS_P_ENABLED}
 
-# XHTISS sensors on SPIAs.  A sensor needs VEXT_SETTLE_SECS after its power
-# is switched on before it answers.  A SPIA with no working sensor tries
-# again every SENSOR_RETRY_SECS; one whose sensor has crashed (0.9.1
-# firmware answering '????') switches its power off for POWER_CYCLE_SECS
-# to restart it.  A sensor that gives no new reading for
-# XHTISS_STALL_SECS is lost.  An XHTISS takes a reading every sample_ms (in
-# its flash parameters, normally 250 ms); its reader sleeps until
-# POLL_EARLY_SECS before the next reading is due, then polls every
-# POLL_INTERVAL_SECS (plus the time a poll takes, about 8 ms) until it
-# arrives.
+# Sensors on adapters.  A sensor needs VEXT_SETTLE_SECS after its power is
+# switched on before it answers.  An adapter with no working sensor tries
+# again every SENSOR_RETRY_SECS.
 VEXT_SETTLE_SECS   = 0.1
 SENSOR_RETRY_SECS  = 1
+
+# XHTISS sensors on SPIAs.  A SPIA whose sensor has crashed (0.9.1 firmware
+# answering '????') switches its power off for POWER_CYCLE_SECS to restart
+# it.  A sensor that gives no new reading for XHTISS_STALL_SECS is lost.
+# An XHTISS takes a reading every sample_ms (in its flash parameters,
+# normally 250 ms); its reader sleeps until POLL_EARLY_SECS before the next
+# reading is due, then polls every POLL_INTERVAL_SECS (plus the time a poll
+# takes, about 8 ms) until it arrives.
 POWER_CYCLE_SECS   = 5
 XHTISS_STALL_SECS  = 2
 DEFAULT_SAMPLE_MS  = 250
 POLL_EARLY_SECS    = 0.02
 POLL_INTERVAL_SECS = 0.002
+
+# XHTIS-2 sensors on MBAs.  An XHTIS-2 has no sample period: each time it is
+# asked, it gives the frequencies as they are then.  It is polled every
+# XHTISM_POLL_SECS, and one that gives no reading for XHTISM_STALL_SECS is
+# lost.
+XHTISM_POLL_SECS   = 0.1
+XHTISM_STALL_SECS  = 2
 
 
 class SensorStalled(Exception):
@@ -508,6 +517,52 @@ class SpiaThread(AdapterThread):
             last_new = now
             self.entry.post(m, self.stamp(now_ns - m._age_ms * 1000000))
             self.wait(max(0, period - age - POLL_EARLY_SECS))
+
+
+class MbaThread(AdapterThread):
+    '''
+    Runs one MBA (USB-to-Modbus adapter), and the XHTIS-2 wired to it.
+
+    The XHTIS-2 is expected to have the Modbus settings it is shipped with.
+    If none answers, the thread tries again every SENSOR_RETRY_SECS,
+    reporting each new kind of problem once (no answer is not a problem).
+    Modbus errors while reading the sensor are retried at the next poll.
+    Any other error from it, or no reading for XHTISM_STALL_SECS, loses it.
+    '''
+    LOST_ERRORS = AdapterThread.LOST_ERRORS + (ModbusException,)
+
+    def find_sensor(self):
+        while True:
+            try:
+                return self.monitor.make_xhtism(self.adapter)
+            except usb.core.USBError:
+                raise
+            except ResponseTimeoutException:
+                pass
+            except Exception as e:
+                self.report_problem(e, self.LOST_ERRORS)
+            self.wait(SENSOR_RETRY_SECS)
+
+    def read_sensor(self, sensor):
+        '''
+        Posts a reading of the XHTIS-2 to its entry every XHTISM_POLL_SECS
+        until something goes wrong.
+        '''
+        due = last = time.monotonic()
+        while True:
+            try:
+                m    = sensor.read_measurement()
+                last = time.monotonic()
+                self.entry.post(m, self.stamp(time.time_ns()))
+            except ModbusException:
+                self.noise_errors += 1
+            now = time.monotonic()
+            if now - last >= XHTISM_STALL_SECS:
+                raise SensorStalled('No reading for %g seconds.'
+                                    % XHTISM_STALL_SECS)
+            # Skip any polls we missed rather than polling in a burst.
+            due = max(due + XHTISM_POLL_SECS, now)
+            self.wait(due - now)
 
 
 class UsbScanner(threading.Thread):

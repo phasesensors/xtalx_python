@@ -2,7 +2,6 @@
 # All rights reserved.
 import errno
 import time
-import unittest
 from unittest import mock
 
 import usb.core
@@ -17,6 +16,7 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
 from xtalx.tools.p_sensor.xtalx_monitor_app.usb_devices import (USB_SPIA,
                                                                 usb_kind)
 
+from .adapter_case import AdapterTestCase
 from .test_model import wait_for
 from .test_xti import FakeUsbDev, quiet
 
@@ -153,7 +153,7 @@ class FakeXhtiss:
         return FakeMeasurement(*w.reading())
 
 
-class SpiaTestCase(unittest.TestCase):
+class SpiaTestCase(AdapterTestCase):
     def setUp(self):
         patches = [mock.patch.object(readers, 'VEXT_SETTLE_SECS', 0.01),
                    mock.patch.object(readers, 'SENSOR_RETRY_SECS', 0.02),
@@ -186,38 +186,6 @@ class SpiaTestCase(unittest.TestCase):
                          bDeviceSubClass=0x0D)
         self.bus.append(dev)
         return dev
-
-    def start(self):
-        '''
-        Scans and starts the SPIA threads found; returns the threads.
-        '''
-        self.monitor.scan_usb()
-        self.assertEqual(self.monitor.attach_found(), [])
-        return list(self.monitor.adapters.values())
-
-    def start_one(self):
-        '''
-        Scans and starts the one SPIA found; returns its thread.
-        '''
-        threads = self.start()
-        self.assertEqual(len(threads), 1)
-        return threads[0]
-
-    def wait_event(self, kind):
-        '''
-        Waits for a SPIA event of the given kind and returns it.
-        '''
-        events = []
-
-        def got():
-            events.extend(self.monitor.poll_adapter_events())
-            return any(e[0] == kind for e in events)
-        wait_for(got)
-        return next(e for e in events if e[0] == kind)
-
-    def samples(self, entry):
-        entry.drain()
-        return [s for s in entry.history if not s.is_gap()]
 
     def attach(self):
         '''
