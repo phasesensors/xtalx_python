@@ -56,19 +56,19 @@ class TestInfoTexts(unittest.TestCase):
     def test_xhtiss(self):
         self.assertEqual(info_texts(xhtiss_entry()),
                          ('XHTISS-2-1000516', 'via XSPI-2-3020026',
-                          '0.9.5 (%s)' % SHA1, 'Calibration ID 1536',
+                          '0.9.5 (%s)' % SHA1, 'Calibration ID: 1536',
                           'Filter coefficients: T 9, P 10'))
 
     def test_xti(self):
         # No adapter or filters, and no report ID from older firmware.
         self.assertEqual(info_texts(xti_entry()),
                          ('XTI-7-1000035', None, '1.1.3 (9a8b7c6)',
-                          'Calibration ID \N{EN DASH}', None))
+                          'Calibration ID: \N{EN DASH}', None))
 
     def test_fake(self):
         self.assertEqual(info_texts(fake_entry()),
                          ('FAKE-1', None, '\N{EN DASH}',
-                          'Calibration ID \N{EN DASH}', None))
+                          'Calibration ID: \N{EN DASH}', None))
 
     def test_no_sha1(self):
         e = xti_entry()
@@ -134,12 +134,12 @@ class TestSensorInfoPanel(unittest.TestCase):
             self.panel.copy_action.trigger()
         clipboard.setText.assert_called_once_with(
             'XHTISS-2-1000516\nvia XSPI-2-3020026\n0.9.5 (%s)\n'
-            'Calibration ID 1536\nFilter coefficients: T 9, P 10' % SHA1)
+            'Calibration ID: 1536\nFilter coefficients: T 9, P 10' % SHA1)
 
         self.panel.set_entry(xti_entry())
         self.assertEqual(self.panel.details,
                          'XTI-7-1000035\n1.1.3 (9a8b7c6)\n'
-                         'Calibration ID \N{EN DASH}')
+                         'Calibration ID: \N{EN DASH}')
         self.panel.set_entry(None)
         self.assertFalse(self.panel.copy_action.isEnabled())
 

@@ -50,7 +50,7 @@ def info_texts(entry):
     if sha1:
         firmware += ' (%s)' % sha1
     return (entry.name, via, firmware,
-            'Calibration ID %s' % _value(getattr(s, 'report_id', None)),
+            'Calibration ID: %s' % _value(getattr(s, 'report_id', None)),
             None if entry.filter_coefs is None else
             'Filter coefficients: T %u, P %u' % entry.filter_coefs)
 

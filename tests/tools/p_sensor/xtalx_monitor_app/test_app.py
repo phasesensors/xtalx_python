@@ -178,10 +178,10 @@ class TestMainWindow(unittest.TestCase):
         w.sensors.list.setCurrentRow(1)
         self.assertEqual(w.info.name.text(), e.name)
         self.assertEqual(w.info.calibration.text(),
-                         'Calibration ID \N{EN DASH}')
+                         'Calibration ID: \N{EN DASH}')
         e.sensor.report_id = 1536
         w._sensors_changed()
-        self.assertEqual(w.info.calibration.text(), 'Calibration ID 1536')
+        self.assertEqual(w.info.calibration.text(), 'Calibration ID: 1536')
         w.sensors.list.clearSelection()
         self.assertEqual(w.info.name.text(), NO_SENSOR)
 
