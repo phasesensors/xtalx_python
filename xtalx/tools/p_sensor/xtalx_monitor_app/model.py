@@ -45,6 +45,7 @@ from . import tiers
 from .history import History, Sample
 from .readers import (AdapterThread, MbaThread, SensorThread, SpiaThread,
                       UsbScanner, XtiHiResThread, XtiThread, report_error)
+from .sensor_settings import SensorSettings
 from .usb_devices import (USB_MBA, USB_SPIA, USB_XTI, USB_XTIHR,
                           XTALX_USB_IDS, claim_interfaces, usb_kind)
 
@@ -183,10 +184,9 @@ class SensorEntry:
     after it disconnects and resumes in the same series if it reconnects.
     kind is one of the KIND_ constants.  error is the exception that made
     the sensor depart, if it did.  adapter is the serial number of the
-    adapter the sensor was last read through, or None.  filter_coefs is the
-    coefficients (T, P) of the sensor's filters for its two frequencies,
-    set by the reading thread when the sensor connects, or None if it
-    doesn't give them (or hasn't yet).
+    adapter the sensor was last read through, or None.  settings is the
+    SensorSettings of the sensor since it last connected, to use through
+    setting_values() and change_value().
 
     Readings posted before discard_until (a time.monotonic() time) are
     dropped: not kept, plotted or recorded.  A sensor just powered on gives
@@ -225,7 +225,7 @@ class SensorEntry:
         self.color     = None
         self.last_ns   = 0
         self.adapter   = None
-        self.filter_coefs  = None
+        self.settings  = SensorSettings()
         self.discard_until = 0
         self.osc_until     = {}
         self.last_dropped   = set()
@@ -243,21 +243,21 @@ class SensorEntry:
     def connected(self):
         return self.thread is not None
 
-    def osc_power(self):
+    def setting_values(self):
         '''
-        Returns whether each oscillator that the sensor can switch is on
-        (see XtiHiResThread.osc_power()): none if it isn't connected.
+        Returns a dictionary of the values of the sensor's settings, by
+        name, as they are or are about to be: none if it isn't connected.
         '''
-        t = self.thread
-        return t.osc_power() if isinstance(t, XtiHiResThread) else {}
+        return self.settings.values() if self.connected else {}
 
-    def set_osc_power(self, osc, on):
+    def change_value(self, setting, value):
         '''
-        Switches one of the sensor's oscillators on or off, if it is in
-        osc_power(), as soon as the sensor's reading thread gets to it.
+        Changes one of the settings in setting_values() to value, as soon as
+        the sensor's reading thread gets to it.  Does nothing if it isn't
+        there: the sensor may have just disconnected.
         '''
-        if osc in self.osc_power():
-            self.thread.set_osc_power(osc, on)
+        if self.connected:
+            self.settings.change_value(setting, value)
 
     def _stamp(self, time_ns):
         '''
@@ -414,6 +414,8 @@ class Monitor:
         have found to their entries, and to mark the ones they have lost;
       - poll_departures(), to finish off the threads that have failed.
     A real sensor can't be disconnected by the user while it is running.
+    extensions, a list of Extensions, may add settings to each when it
+    connects.
 
     find_usb, make_xti, make_xtihr, make_spia, make_mba, make_prober,
     make_xhtiss, make_xhtism, claim and dispose are the functions used to
@@ -436,10 +438,12 @@ class Monitor:
                  make_xhtism=xtalx.p_sensor.XHTISM, claim=claim_interfaces,
                  dispose=usb.util.dispose_resources, recorders=(),
                  record_fakes=False, history_limit=None,
-                 memory_limit=None, discard_secs=0, discard_osc=False):
+                 memory_limit=None, discard_secs=0, discard_osc=False,
+                 extensions=()):
         self.period            = period
         self.discard_secs      = discard_secs
         self.discard_osc       = discard_osc
+        self.extensions        = list(extensions)
         self.rng               = random.Random(seed)
         self.history_secs      = history_secs
         self.history_limit     = history_limit
@@ -688,8 +692,8 @@ class Monitor:
             self._apply_limits()
         else:
             entry.sensor = sensor
-        entry.error        = None
-        entry.filter_coefs = None
+        entry.error    = None
+        entry.settings = SensorSettings()
         return entry, is_new
 
     def find_entry(self, name, kind):

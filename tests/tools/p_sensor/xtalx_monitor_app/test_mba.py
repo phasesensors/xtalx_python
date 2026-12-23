@@ -13,12 +13,14 @@ from xtalx.tools.p_sensor.xtalx_monitor_app import readers
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (KIND_XHTISM,
                                                           Monitor)
 from xtalx.tools.p_sensor.xtalx_monitor_app.readers import SensorStalled
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_extensions import (
+    FILTER_COEFS, XhtismExtension)
 from xtalx.tools.p_sensor.xtalx_monitor_app.usb_devices import (USB_MBA,
                                                                 usb_kind)
 
 from .adapter_case import AdapterTestCase
 from .test_model import ListRecorder, wait_for
-from .test_xti import FakeUsbDev, quiet
+from .test_xti import FakeUsbDev, LevelExtension, quiet
 
 
 POLL_SECS  = 0.02
@@ -120,7 +122,7 @@ class TestMba(AdapterTestCase):
             find_usb=lambda: list(self.bus),
             make_mba=lambda dev: FakeMba(dev, self.sensor),
             claim=lambda dev: None, dispose=self.disposed.append,
-            recorders=[self.recorder])
+            recorders=[self.recorder], extensions=[XhtismExtension()])
         self.addCleanup(self.monitor.shutdown)
 
     def plug_mba(self, address=5):
@@ -149,7 +151,7 @@ class TestMba(AdapterTestCase):
         self.assertIs(t, self.monitor.adapters['MBA-2-1'])
         self.assertEqual(t.adapter.vext, [True])
         self.assertEqual(entry.sensor.git_sha1, SHA1.decode())
-        self.assertEqual(entry.filter_coefs, (9, 10))
+        self.assertEqual(entry.setting_values(), {FILTER_COEFS: (9, 10)})
         ss = self.samples(entry)
         self.assertEqual([s.pressure_freq for s in ss],
                          [50001 + i for i in range(len(ss))])
@@ -176,6 +178,24 @@ class TestMba(AdapterTestCase):
         self.assertGreater(period, POLL_SECS * 0.95)
         self.assertLess(period, POLL_SECS * 1.5)
 
+    def test_extra_settings(self):
+        ext   = LevelExtension()
+        self.monitor.extensions.append(ext)
+        entry = self.attach()
+        self.assertEqual(entry.setting_values()['level'], 1)
+        entry.change_value('level', 2)
+        wait_for(lambda: ext.sent)
+        self.assertEqual(ext.sent, [('XHTIS-2-1', 2, entry.thread)])
+
+        # An error changing one doesn't lose the sensor.
+        ext.error = BadCRCException(b'', None)
+        with quiet() as err:
+            entry.change_value('level', 3)
+            wait_for(lambda: entry.setting_values()['level'] == 2)
+            wait_for(err.getvalue)
+        self.assertIn('setting level to 3 failed', err.getvalue())
+        self.assertTrue(entry.connected)
+
     def test_discard_after_attaching(self):
         self.monitor.set_discard_secs(5)
         self.plug_mba()
@@ -194,8 +214,11 @@ class TestMba(AdapterTestCase):
 
     def test_read_without_filter_coefs(self):
         self.sensor.no_coefs = True
-        entry = self.attach()
-        self.assertIsNone(entry.filter_coefs)
+        with quiet() as err:
+            entry = self.attach()
+        self.assertEqual(entry.setting_values(), {})
+        self.assertIn('XHTIS-2-1: reading its settings failed: ',
+                      err.getvalue())
 
     def test_no_sensor_retried(self):
         # Quietly, until one is wired up.

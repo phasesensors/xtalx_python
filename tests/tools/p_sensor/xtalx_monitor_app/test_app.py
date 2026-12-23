@@ -19,9 +19,12 @@ from xtalx.tools.p_sensor.xtalx_monitor_app.app import (
     APP_NAME, BUNDLE_ID, COMBO_MIN_CHARS, GB, SELECT_HOLD_SECS,
     MainWindow, default_memory_limit, default_memory_text, memory_limit_bytes,
     open_settings, parse_args, wait_for_recorders)
+from xtalx.tools.p_sensor.xtalx_monitor_app.extension import Extension
 from xtalx.tools.p_sensor.xtalx_monitor_app.history import Sample
 from xtalx.tools.p_sensor.xtalx_monitor_app.model import (HISTORY_RATE_HZ,
                                                           KIND_XTI)
+from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_extensions import \
+    default_extensions
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_info import NO_SENSOR
 from xtalx.tools.p_sensor.xtalx_monitor_app.sensor_list import (
     PRESSURE_ROLE, WIDEST_NAME)
@@ -285,6 +288,27 @@ class TestMainWindow(unittest.TestCase):
         self.plug(w, 'XTI-7-1', 'XTI-7-2', report_id=None)
         self.assertEqual(w.plots.mode, MODE_VALUES)
 
+    def test_extension(self):
+        ext = mock.create_autospec(Extension, instance=True)
+        ext.sensor_class = object
+        ext.drivers = {'make_xtihr': 'driver'}
+        ext.in_use.return_value = False
+        w = self.make_window(extensions=[ext])
+        self.assertEqual(w.monitor.make_xtihr, 'driver')
+        self.assertIn(ext, w.monitor.extensions)
+        ext.add_rows.assert_called_once()
+
+        # Beside the monitor's own, which come first.
+        self.assertEqual([type(e) for e in w.monitor.extensions[:-1]],
+                         [type(e) for e in default_extensions()])
+
+        # Another sensor isn't selected while one of its controls is in use.
+        a, = self.plug(w, 'XTI-7-1')
+        w.selected_at -= SELECT_HOLD_SECS
+        ext.in_use.return_value = True
+        self.plug(w, 'XTI-7-2')
+        self.assertIs(w.sensors.selected_entry(), a)
+
     def test_mode_combo(self):
         w = self.make_window()
         c = w.mode_combo
@@ -398,9 +422,9 @@ class TestMain(unittest.TestCase):
         self.assertLess(names.index('set_bundle_name'),
                         names.index('QApplication'))
 
-    def run_main(self, argv):
+    def run_main(self, argv, **kwargs):
         '''
-        Runs main(argv) with nothing created, and returns the mocks it used.
+        Runs main() with nothing created, and returns the mocks it used.
         '''
         calls = mock.Mock()
         calls.QApplication.return_value.exec.return_value = 0
@@ -413,13 +437,18 @@ class TestMain(unittest.TestCase):
                                            calls.init_backend))
             stack.enter_context(
                 mock.patch('xtalx.macos.bundle.set_bundle_name'))
-            self.assertEqual(app_module.main(argv), 0)
+            self.assertEqual(app_module.main(argv, **kwargs), 0)
         return calls
 
     def test_msaa(self):
         calls = self.run_main([])
         calls.init_backend.assert_called_once_with(msaa=MSAA)
         self.assertEqual(calls.MainWindow.call_args.kwargs['msaa'], MSAA)
+
+    def test_extension(self):
+        exts  = [Extension()]
+        calls = self.run_main([], extensions=exts)
+        self.assertIs(calls.MainWindow.call_args.kwargs['extensions'], exts)
 
     def test_no_msaa(self):
         calls = self.run_main(['--msaa', '0'])
