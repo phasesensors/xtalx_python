@@ -8,6 +8,7 @@ finds and reads the XHTISS or XHTIS-2 wired to it; plus the UsbScanner
 thread, which looks for new XTIs, SPIAs and MBAs.  Each reports to its
 entry, or to the Monitor, which runs them all.
 '''
+import functools
 import math
 import sys
 import threading
@@ -47,11 +48,12 @@ STALE_READS        = 1
 STALL_INTERVALS    = 3
 
 # The oscillators of a sensor, temperature and pressure; the features flag
-# that says an XTIHR's hardware can switch each on and off; and the power
-# state flag that says it is on.
+# that says an XTIHR's hardware can switch each on and off; the power
+# state flag that says it is on; and the name of the setting for its power.
 OSCILLATORS        = ('T', 'P')
 OSC_FEATURES       = {'T': XF_T_POWER_CONTROL, 'P': XF_P_POWER_CONTROL}
 OSC_STATES         = {'T': XPS_T_ENABLED, 'P': XPS_P_ENABLED}
+OSC_SETTINGS       = {'T': 't_oscillator', 'P': 'p_oscillator'}
 
 # Sensors on adapters.  A sensor needs VEXT_SETTLE_SECS after its power is
 # switched on before it answers.  An adapter with no working sensor tries
@@ -111,6 +113,16 @@ def report_error(what, e, expected):
     else:
         print('%s:' % what, file=sys.stderr)
         traceback.print_exception(e, file=sys.stderr)
+
+
+def send_settings(entry, errors):
+    '''
+    Sends entry's sensor any settings the user has changed, reporting one
+    that fails with one of errors.  Called from its reading thread, between
+    reads.
+    '''
+    entry.settings.send_changes(errors, lambda what, e: report_error(
+        '%s: %s failed' % (entry.name, what), e, errors))
 
 
 class ReaderThread(threading.Thread):
@@ -195,17 +207,12 @@ class XtiThread(ReaderThread):
         '''
         return STALL_SECS
 
-    def send_commands(self):
-        '''
-        Called before each read, to send the sensor any commands.
-        '''
-
     def read_loop(self):
         xti   = self.entry.sensor
         last  = time.monotonic()
         stale = STALE_READS
         while not self.stop_event.is_set():
-            self.send_commands()
+            send_settings(self.entry, CommandException)
             try:
                 m = xti.read_measurement(timeout=READ_TIMEOUT_MS)
             except usb.core.USBTimeoutError as e:
@@ -233,68 +240,39 @@ class XtiHiResThread(XtiThread):
     but allowing for its sample interval before deciding that it has
     departed (see STALL_INTERVALS).
 
-    It also switches the oscillators' power, on a sensor that can (see
-    OSC_FEATURES).  Only this thread sends the sensor commands, so
-    set_osc_power(), called from the GUI thread, just notes what is wanted,
-    and send_commands() sends it between reads.  The thread starts by asking
-    the sensor which of its oscillators are on, and leaves them as they are.
+    It also adds the power of each oscillator that the sensor can switch
+    (see OSC_FEATURES) to its settings.
     '''
     def __init__(self, entry, dispose):
         super().__init__(entry, dispose)
         self.interval_secs = 0
 
-        # Whether each oscillator that the sensor can switch is on, and
-        # whether it should be; empty until the thread has asked the sensor.
-        # osc_wanted is shared, under osc_lock.
-        self.osc_lock   = threading.Lock()
-        self.osc_on     = {}
-        self.osc_wanted = {}
-
-    def osc_power(self):
+    def add_osc_settings(self):
         '''
-        Returns a dictionary of whether each of OSCILLATORS that the sensor
-        can switch is on (or is about to be).
+        Asks the sensor which of the oscillators it can switch are on, and
+        adds a setting for each.
         '''
-        with self.osc_lock:
-            return dict(self.osc_wanted)
-
-    def set_osc_power(self, osc, on):
-        '''
-        Has the thread switch osc, one of those in osc_power(), on or off.
-        '''
-        with self.osc_lock:
-            self.osc_wanted[osc] = on
-
-    def read_osc_power(self):
-        '''
-        Asks the sensor which of the oscillators it can switch are on.
-        '''
-        xtihr = self.entry.sensor
-        oscs  = [osc for osc in OSCILLATORS
-                 if xtihr.features & OSC_FEATURES[osc]]
-        if oscs:
-            state       = xtihr.get_power_state()
-            self.osc_on = {osc: bool(state & OSC_STATES[osc]) for osc in oscs}
-            with self.osc_lock:
-                self.osc_wanted = dict(self.osc_on)
-
-    def send_commands(self):
         xtihr   = self.entry.sensor
         setters = {'T': xtihr.set_t_oscillator_power,
                    'P': xtihr.set_p_oscillator_power}
-        for osc, on in self.osc_power().items():
-            if on == self.osc_on[osc]:
-                continue
-            try:
-                setters[osc](on)
-                self.osc_on[osc] = on
-                self.entry.osc_switched(osc, on)
-            except CommandException as e:
-                # Go back to showing what it was, rather than try for ever.
-                report_error('%s: switching the %s oscillator %s failed' %
-                             (self.entry.name, osc, 'on' if on else 'off'),
-                             e, CommandException)
-                self.set_osc_power(osc, self.osc_on[osc])
+        oscs    = [osc for osc in OSCILLATORS
+                   if xtihr.features & OSC_FEATURES[osc]]
+        if not oscs:
+            return
+        state = xtihr.get_power_state()
+        for osc in oscs:
+            self.entry.settings.add(
+                OSC_SETTINGS[osc], bool(state & OSC_STATES[osc]),
+                functools.partial(self.switch_osc, osc, setters[osc]),
+                functools.partial(self.describe_osc, osc))
+
+    def switch_osc(self, osc, setter, on):
+        setter(on)
+        self.entry.osc_switched(osc, on)
+
+    @staticmethod
+    def describe_osc(osc, on):
+        return 'switching the %s oscillator %s' % (osc, 'on' if on else 'off')
 
     def stall_secs(self):
         return max(STALL_SECS, STALL_INTERVALS * self.interval_secs)
@@ -303,7 +281,7 @@ class XtiHiResThread(XtiThread):
         self.interval_secs = (self.entry.sensor.get_sample_interval_ms() /
                               1000)
         self.entry.filter_coefs = self.entry.sensor.get_iir_alpha_shift()
-        self.read_osc_power()
+        self.add_osc_settings()
         super().read_loop()
 
 

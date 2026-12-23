@@ -43,8 +43,10 @@ from xtalx.tools.simulation import (PressureController, PressureSensor,
 
 from . import tiers
 from .history import History, Sample
-from .readers import (AdapterThread, MbaThread, SensorThread, SpiaThread,
-                      UsbScanner, XtiHiResThread, XtiThread, report_error)
+from .readers import (OSC_SETTINGS, AdapterThread, MbaThread, SensorThread,
+                      SpiaThread, UsbScanner, XtiHiResThread, XtiThread,
+                      report_error)
+from .sensor_settings import SensorSettings
 from .usb_devices import (USB_MBA, USB_SPIA, USB_XTI, USB_XTIHR,
                           XTALX_USB_IDS, claim_interfaces, usb_kind)
 
@@ -186,7 +188,9 @@ class SensorEntry:
     adapter the sensor was last read through, or None.  filter_coefs is the
     coefficients (T, P) of the sensor's filters for its two frequencies,
     set by the reading thread when the sensor connects, or None if it
-    doesn't give them (or hasn't yet).
+    doesn't give them (or hasn't yet).  settings is the SensorSettings of
+    the sensor since it last connected, to use through setting_values() and
+    change_value().
 
     Readings posted before discard_until (a time.monotonic() time) are
     dropped: not kept, plotted or recorded.  A sensor just powered on gives
@@ -226,6 +230,7 @@ class SensorEntry:
         self.last_ns   = 0
         self.adapter   = None
         self.filter_coefs  = None
+        self.settings      = SensorSettings()
         self.discard_until = 0
         self.osc_until     = {}
         self.last_dropped   = set()
@@ -243,21 +248,37 @@ class SensorEntry:
     def connected(self):
         return self.thread is not None
 
+    def setting_values(self):
+        '''
+        Returns a dictionary of the values of the sensor's settings, by
+        name, as they are or are about to be: none if it isn't connected.
+        '''
+        return self.settings.values() if self.connected else {}
+
+    def change_value(self, setting, value):
+        '''
+        Changes one of the settings in setting_values() to value, as soon as
+        the sensor's reading thread gets to it.  Does nothing if it isn't
+        there: the sensor may have just disconnected.
+        '''
+        if self.connected:
+            self.settings.change_value(setting, value)
+
     def osc_power(self):
         '''
-        Returns whether each oscillator that the sensor can switch is on
-        (see XtiHiResThread.osc_power()): none if it isn't connected.
+        Returns whether each oscillator that the sensor can switch is on:
+        none if it isn't connected.
         '''
-        t = self.thread
-        return t.osc_power() if isinstance(t, XtiHiResThread) else {}
+        values = self.setting_values()
+        return {osc: values[name] for osc, name in OSC_SETTINGS.items()
+                if name in values}
 
     def set_osc_power(self, osc, on):
         '''
         Switches one of the sensor's oscillators on or off, if it is in
-        osc_power(), as soon as the sensor's reading thread gets to it.
+        osc_power().
         '''
-        if osc in self.osc_power():
-            self.thread.set_osc_power(osc, on)
+        self.change_value(OSC_SETTINGS[osc], on)
 
     def _stamp(self, time_ns):
         '''
@@ -690,6 +711,7 @@ class Monitor:
             entry.sensor = sensor
         entry.error        = None
         entry.filter_coefs = None
+        entry.settings     = SensorSettings()
         return entry, is_new
 
     def find_entry(self, name, kind):
