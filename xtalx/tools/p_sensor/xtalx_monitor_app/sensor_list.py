@@ -32,9 +32,9 @@ SHORT_NAME_ROLE   = Qt.ItemDataRole.UserRole + 3
 # The least space between a row's name and its pressure, in pixels.
 PRESSURE_GAP = 12
 
-# The longest sensor name expected: an XHTISS's serial number, with wide
-# digits (a 1 is narrower).
-WIDEST_NAME = 'XHTISS-2-1000556'
+# The widest sensor name expected: an XHTISS's serial number, in the digit
+# that is the widest in macOS's system font, for its hardware revision too.
+WIDEST_NAME = 'XHTISS-4-1444444'
 
 # How many of the low-order digits of a sensor's number its short name
 # keeps, at least.

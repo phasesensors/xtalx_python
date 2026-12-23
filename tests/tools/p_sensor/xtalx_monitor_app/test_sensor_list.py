@@ -357,7 +357,6 @@ class TestPressure(unittest.TestCase):
                          self.panel.list_width(longer.name))
         self.assertGreater(self.panel.list_width(longer.name), w)
 
-    @unittest.expectedFailure
     def test_wide_enough_for_any_serial_number(self):
         # The panel's width before any sensor is found has room for each,
         # though some digits are wider than others.
